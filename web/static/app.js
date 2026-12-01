@@ -356,4 +356,5 @@
 
   loadNodes();
   setInterval(loadNodes, 15000);
+  window.addEventListener('gp-theme', () => renderViz());
 })();

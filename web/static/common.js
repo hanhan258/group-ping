@@ -2,6 +2,23 @@
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// Theme persistence (dark glass / light frost)
+(function initTheme() {
+  if (localStorage.getItem('gp_theme') === 'light') document.documentElement.classList.add('light');
+  window.addEventListener('DOMContentLoaded', () => {
+    const btn = $('#themeToggle');
+    if (!btn) return;
+    const sync = () => { btn.textContent = document.documentElement.classList.contains('light') ? '🌙' : '☀️'; };
+    sync();
+    btn.onclick = () => {
+      const isLight = document.documentElement.classList.toggle('light');
+      localStorage.setItem('gp_theme', isLight ? 'light' : 'dark');
+      sync();
+      window.dispatchEvent(new Event('gp-theme'));
+    };
+  });
+})();
+
 function flag(cc) {
   if (!cc || cc.length !== 2) return '🌐';
   return String.fromCodePoint(...[...cc.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0)));

@@ -149,13 +149,14 @@ window.PingViz = (() => {
       }
     }
 
+    const isLight = document.documentElement.classList.contains('light');
     chartInst.setOption({
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'item',
-        backgroundColor: '#161c24',
-        borderColor: '#283342',
-        textStyle: { color: '#e6edf3', fontSize: 12 },
+        backgroundColor: isLight ? 'rgba(255,255,255,.92)' : 'rgba(20,26,38,.9)',
+        borderColor: isLight ? 'rgba(15,23,42,.12)' : 'rgba(255,255,255,.14)',
+        textStyle: { color: isLight ? '#0f172a' : '#f1f5f9', fontSize: 12 },
         formatter: (p) => {
           if (p.seriesType === 'map') {
             if (p.value == null || isNaN(p.value)) return `${p.name}：暂无节点`;
@@ -174,7 +175,12 @@ window.PingViz = (() => {
         show: false,
         type: 'piecewise',
         seriesIndex: 0,
-        pieces: [
+        pieces: isLight ? [
+          { min: 0, lt: 50, color: '#86efac' },
+          { min: 50, lt: 150, color: '#fde047' },
+          { min: 150, lt: 250, color: '#fdba74' },
+          { min: 250, color: '#fca5a5' },
+        ] : [
           { min: 0, lt: 50, color: '#166534' },
           { min: 50, lt: 150, color: '#854d0e' },
           { min: 150, lt: 250, color: '#9a3412' },
@@ -186,8 +192,12 @@ window.PingViz = (() => {
         roam: false,
         zoom: 1.22,
         center: [104.5, 36],
-        itemStyle: { areaColor: '#1d2530', borderColor: '#334155', borderWidth: 0.9 },
-        emphasis: { itemStyle: { areaColor: '#2a374a' }, label: { show: false } },
+        itemStyle: {
+          areaColor: isLight ? 'rgba(203,213,225,.62)' : 'rgba(30,41,59,.68)',
+          borderColor: isLight ? 'rgba(100,116,139,.45)' : 'rgba(148,163,184,.28)',
+          borderWidth: 0.9,
+        },
+        emphasis: { itemStyle: { areaColor: isLight ? 'rgba(148,163,184,.55)' : 'rgba(51,65,85,.8)' }, label: { show: false } },
       },
       series: [
         {
@@ -200,7 +210,7 @@ window.PingViz = (() => {
           coordinateSystem: 'geo',
           zlevel: 2,
           effect: { show: true, period: 3.5, trailLength: 0.35, symbolSize: 4 },
-          lineStyle: { width: 1.4, opacity: 0.65, curveness: 0.22 },
+          lineStyle: { width: 1.4, opacity: 0.72, curveness: 0.22 },
           data: lines,
         },
         {
@@ -214,11 +224,11 @@ window.PingViz = (() => {
             position: 'right',
             distance: 6,
             formatter: (p) => p.data.labelText,
-            color: '#e6edf3',
+            color: isLight ? '#0f172a' : '#f1f5f9',
             fontSize: 11,
-            backgroundColor: 'rgba(15,20,25,.75)',
-            padding: [2, 5],
-            borderRadius: 4,
+            backgroundColor: isLight ? 'rgba(255,255,255,.82)' : 'rgba(15,20,28,.75)',
+            padding: [2, 6],
+            borderRadius: 6,
           },
           data: scatter,
         },
@@ -228,8 +238,8 @@ window.PingViz = (() => {
           zlevel: 4,
           symbol: 'pin',
           symbolSize: 22,
-          itemStyle: { color: '#3b82f6' },
-          label: { show: true, position: 'top', distance: 4, formatter: '{b}', color: '#93c5fd', fontSize: 11, fontWeight: 'bold' },
+          itemStyle: { color: '#0a84ff' },
+          label: { show: true, position: 'top', distance: 4, formatter: '{b}', color: isLight ? '#0062cc' : '#93c5fd', fontSize: 11, fontWeight: 'bold' },
           data: targetPts,
         },
       ],
@@ -266,6 +276,10 @@ window.PingViz = (() => {
     if (chartInst) { chartInst.dispose(); chartInst = null; lastContainer = null; }
     const withGeo = items.filter((it) => it.node && (it.node.lat || it.node.lon));
     let arcs = '', targetMark = '';
+    const isLight = document.documentElement.classList.contains('light');
+    const txtColor = isLight ? '#0f172a' : '#f1f5f9';
+    const strokeBg = isLight ? '#ffffff' : '#0d1218';
+    const targetColor = isLight ? '#0062cc' : '#93c5fd';
     if (targetGeo && (targetGeo.lat || targetGeo.lon)) {
       const [tx, ty] = proj(targetGeo.lat, targetGeo.lon);
       arcs = withGeo.map((it) => {
@@ -275,9 +289,9 @@ window.PingViz = (() => {
         return `<path d="M${x.toFixed(1)},${y.toFixed(1)} Q${mx.toFixed(1)},${my.toFixed(1)} ${tx.toFixed(1)},${ty.toFixed(1)}" fill="none" stroke="${col}" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.85"/>`;
       }).join('');
       targetMark = `<g>
-        <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="10" fill="#3b82f6" opacity="0.25"/>
-        <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="4.5" fill="#3b82f6" stroke="#0d1218" stroke-width="1.5"/>
-        <text x="${tx.toFixed(1)}" y="${(ty - 10).toFixed(1)}" text-anchor="middle" fill="#93c5fd" font-size="11" font-weight="700">★ ${esc(targetGeo.city || targetGeo.country || targetGeo.ip)}</text>
+        <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="10" fill="#0a84ff" opacity="0.25"/>
+        <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="4.5" fill="#0a84ff" stroke="${strokeBg}" stroke-width="1.5"/>
+        <text x="${tx.toFixed(1)}" y="${(ty - 10).toFixed(1)}" text-anchor="middle" fill="${targetColor}" font-size="11" font-weight="700">★ ${esc(targetGeo.city || targetGeo.country || targetGeo.ip)}</text>
       </g>`;
     }
 
@@ -290,8 +304,8 @@ window.PingViz = (() => {
       const lbl = `${it.node.city || it.node.name}${it.avg != null ? ' · ' + fmtMs(it.avg) + 'ms' : ''}`;
       return `<g>
         <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="8" fill="${col}" opacity="0.22"/>
-        <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="${col}" stroke="#0d1218" stroke-width="1.5"><title>${esc(it.node.name + ' ' + it.label)}</title></circle>
-        ${withGeo.length <= 12 ? `<text x="${(x + dx).toFixed(1)}" y="${(y + dy).toFixed(1)}" text-anchor="${anchor}" fill="#e6edf3" font-size="10.5" font-weight="600">${esc(lbl)}</text>` : ''}
+        <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="${col}" stroke="${strokeBg}" stroke-width="1.5"><title>${esc(it.node.name + ' ' + it.label)}</title></circle>
+        ${withGeo.length <= 12 ? `<text x="${(x + dx).toFixed(1)}" y="${(y + dy).toFixed(1)}" text-anchor="${anchor}" fill="${txtColor}" font-size="10.5" font-weight="600">${esc(lbl)}</text>` : ''}
       </g>`;
     }).join('');
 
