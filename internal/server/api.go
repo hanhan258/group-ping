@@ -357,6 +357,19 @@ func (s *Server) handleMeasure(w http.ResponseWriter, r *http.Request) {
 		"count": task.Count, "port": task.Port, "nodes": nodes,
 	})
 
+	// Non-blocking target IP geo lookup so the map & summary can show target location
+	var targetGeoCh chan *geoInfo
+	if s.cfg.Geo && resolvedStr != "" {
+		targetGeoCh = make(chan *geoInfo, 1)
+		go func(ip string) {
+			gctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			if g, err := lookupGeo(gctx, ip); err == nil {
+				targetGeoCh <- g
+			}
+		}(resolvedStr)
+	}
+
 	events := make(chan Event, len(nodes)*(task.Count+4))
 	taskIDs := make([]string, 0, len(nodes))
 	pending := 0
@@ -386,6 +399,13 @@ func (s *Server) handleMeasure(w http.ResponseWriter, r *http.Request) {
 		case <-timer.C:
 			send("end", map[string]any{"id": mid, "timeout": true})
 			return
+		case g := <-targetGeoCh:
+			targetGeoCh = nil
+			send("target_geo", map[string]any{
+				"ip": resolvedStr, "country": g.Country, "country_code": g.CountryCode,
+				"region": g.RegionName, "city": g.City, "isp": shortISP(g.ISP, g.Org),
+				"lat": g.Lat, "lon": g.Lon,
+			})
 		case ev := <-events:
 			switch ev.Type {
 			case protocol.TypeResult:
@@ -394,6 +414,17 @@ func (s *Server) handleMeasure(w http.ResponseWriter, r *http.Request) {
 				send("done", doneEvent{NodeID: ev.NodeID, Done: *ev.Done})
 				pending--
 			}
+		}
+	}
+	if targetGeoCh != nil {
+		select {
+		case g := <-targetGeoCh:
+			send("target_geo", map[string]any{
+				"ip": resolvedStr, "country": g.Country, "country_code": g.CountryCode,
+				"region": g.RegionName, "city": g.City, "isp": shortISP(g.ISP, g.Org),
+				"lat": g.Lat, "lon": g.Lon,
+			})
+		default:
 		}
 	}
 	send("end", map[string]any{"id": mid})

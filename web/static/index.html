@@ -9,55 +9,109 @@
 <body>
 <header>
   <div class="logo">Group<span>Ping</span></div>
-  <nav><a href="./" class="active">测试</a><a href="admin.html">管理</a></nav>
+  <nav><a href="./" class="active">在线测速</a><a href="admin.html">节点管理</a></nav>
 </header>
 <main>
+  <!-- Top Input Card (ITDog style) -->
   <div class="card">
+    <div class="mode-tabs" id="modeTabs">
+      <button type="button" data-k="ping" class="active">ICMP Ping</button>
+      <button type="button" data-k="tcping">TCP Ping</button>
+      <button type="button" data-k="http">HTTP 测速</button>
+      <button type="button" data-k="dns">DNS 解析</button>
+    </div>
     <form id="form" class="row" autocomplete="off">
-      <input id="target" class="big" placeholder="输入 IP 或域名，例如 1.1.1.1 / example.com" required />
-      <select id="kind">
-        <option value="ping">ICMP Ping</option>
-        <option value="tcping">TCP Ping</option>
-        <option value="http">HTTP 测速</option>
-        <option value="dns">DNS 解析</option>
-      </select>
-      <input id="port" type="number" min="1" max="65535" value="443" style="width:90px;display:none" title="端口" />
+      <input id="target" class="big" placeholder="输入 IP 或域名，例如 1.1.1.1 / baidu.com" required />
+      <input id="port" type="number" min="1" max="65535" value="443" style="width:90px;display:none" title="端口" placeholder="端口" />
       <select id="count" title="次数">
         <option value="4">4 次</option>
         <option value="6">6 次</option>
         <option value="10">10 次</option>
       </select>
       <select id="ipv" title="IP 版本">
-        <option value="0">自动</option>
-        <option value="4">IPv4</option>
-        <option value="6">IPv6</option>
+        <option value="0">自动 IP</option>
+        <option value="4">仅 IPv4</option>
+        <option value="6">仅 IPv6</option>
       </select>
-      <button id="go" type="submit">开始测试</button>
+      <button id="go" type="submit">单次测试</button>
     </form>
-    <div class="row" style="margin-top:12px">
-      <span class="muted" id="nodeInfo">加载节点中...</span>
-      <button type="button" class="ghost sm" id="selAll">全选</button>
-      <button type="button" class="ghost sm" id="selNone">全不选</button>
+
+    <div class="line-bar">
+      <div class="line-pills" id="linePills">
+        <span class="muted">监测线路：</span>
+        <button type="button" class="pill-btn active" data-line="all">全部</button>
+        <button type="button" class="pill-btn" data-line="电信">电信</button>
+        <button type="button" class="pill-btn" data-line="联通">联通</button>
+        <button type="button" class="pill-btn" data-line="移动">移动</button>
+        <button type="button" class="pill-btn" data-line="海外">海外</button>
+      </div>
+      <div class="row" style="gap:8px">
+        <span class="muted" id="nodeInfo">加载节点中...</span>
+        <button type="button" class="ghost sm" id="togglePicker">收起节点</button>
+      </div>
     </div>
     <div class="node-picker" id="picker"></div>
   </div>
 
-  <div class="card" id="mapCard" style="display:none"></div>
+  <p id="msg" class="err"></p>
 
+  <!-- Progress Bar -->
+  <div class="prog-wrap" id="progWrap" style="display:none">
+    <div class="prog-head">
+      <span id="progText">准备测试...</span>
+      <span id="progPct" style="font-variant-numeric:tabular-nums">0%</span>
+    </div>
+    <div class="prog-track"><div class="prog-fill" id="progFill" style="width:0%"></div></div>
+  </div>
+
+  <!-- ITDog Dual-Column Overview: Left Map/Bars + Right Summary -->
+  <div class="overview-grid" id="overview" style="display:none">
+    <div class="card">
+      <div class="viz-head">
+        <div class="viz-tabs" id="vizTabs">
+          <button type="button" data-v="china" class="active">中国地图</button>
+          <button type="button" data-v="world">世界飞线</button>
+          <button type="button" data-v="bars">延迟对比</button>
+        </div>
+        <div class="map-legend">
+          <span><i style="background:#22c55e"></i>&lt;50ms</span>
+          <span><i style="background:#eab308"></i>50-150ms</span>
+          <span><i style="background:#f97316"></i>150-250ms</span>
+          <span><i style="background:#ef4444"></i>&gt;250ms/超时</span>
+        </div>
+      </div>
+      <div class="viz-body" id="vizBody"></div>
+    </div>
+
+    <div class="card" id="summaryPanel">
+      <div class="stat-target" id="statTarget"></div>
+      <div class="stat-pair" id="statPair"></div>
+      <div class="isp-grid" id="ispGrid"></div>
+      <div class="ip-stats" id="ipStats"></div>
+    </div>
+  </div>
+
+  <!-- Detailed Table -->
   <div class="card" id="resultCard" style="display:none">
-    <div class="summary" id="summary"></div>
+    <div class="table-toolbar">
+      <div class="row" style="gap:8px">
+        <input id="filterText" placeholder="筛选监测点 / 地区 / IP..." style="width:210px;padding:5px 10px;font-size:12px" />
+        <label class="inline" style="font-size:12px"><input type="checkbox" id="onlyErr" /> 仅看超时/异常</label>
+        <button type="button" class="ghost sm" id="clearIP" style="display:none"></button>
+      </div>
+      <button type="button" class="ghost sm" id="exportCSV">导出 CSV</button>
+    </div>
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th class="sortable" data-k="name">节点</th>
+            <th class="sortable" data-k="name">监测点</th>
             <th class="sortable" data-k="loc">位置</th>
-            <th>运营商</th>
-            <th>目标 IP</th>
+            <th>响应 IP</th>
             <th class="num sortable" data-k="loss">丢包</th>
-            <th class="num sortable" data-k="min">最小</th>
+            <th class="num sortable" data-k="min">最快</th>
             <th class="num sortable" data-k="avg">平均 ▲</th>
-            <th class="num sortable" data-k="max">最大</th>
+            <th class="num sortable" data-k="max">最慢</th>
             <th class="num sortable" data-k="stddev">抖动</th>
             <th>实时 / 详情</th>
           </tr>
@@ -66,9 +120,8 @@
       </table>
     </div>
   </div>
-  <p id="msg" class="err"></p>
 </main>
-<footer>Group Ping · 结果单位为毫秒 (ms)</footer>
+<footer>Group Ping · 延迟单位为毫秒 (ms)</footer>
 <script src="common.js"></script>
 <script src="map.js"></script>
 <script src="app.js"></script>

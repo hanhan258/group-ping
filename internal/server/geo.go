@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,9 +26,26 @@ type geoInfo struct {
 	AS          string  `json:"as"`
 }
 
-var geoClient = &http.Client{Timeout: 10 * time.Second}
+var (
+	geoClient = &http.Client{Timeout: 8 * time.Second}
+	geoMu     sync.RWMutex
+	geoCache  = map[string]geoCacheEntry{}
+)
+
+type geoCacheEntry struct {
+	info *geoInfo
+	at   time.Time
+}
 
 func lookupGeo(ctx context.Context, ip string) (*geoInfo, error) {
+	if ip != "" {
+		geoMu.RLock()
+		if e, ok := geoCache[ip]; ok && time.Since(e.at) < 30*time.Minute {
+			geoMu.RUnlock()
+			return e.info, nil
+		}
+		geoMu.RUnlock()
+	}
 	u := "http://ip-api.com/json/" + url.PathEscape(ip) +
 		"?fields=status,message,query,country,countryCode,regionName,city,lat,lon,isp,org,as&lang=zh-CN"
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -42,6 +60,14 @@ func lookupGeo(ctx context.Context, ip string) (*geoInfo, error) {
 	}
 	if g.Status != "success" {
 		return nil, fmt.Errorf("geo lookup failed: %s", g.Message)
+	}
+	if key := ip; key != "" {
+		geoMu.Lock()
+		if len(geoCache) > 2000 {
+			geoCache = map[string]geoCacheEntry{}
+		}
+		geoCache[key] = geoCacheEntry{info: &g, at: time.Now()}
+		geoMu.Unlock()
 	}
 	return &g, nil
 }

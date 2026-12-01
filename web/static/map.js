@@ -1,81 +1,347 @@
-// Lightweight zero-dependency SVG world map for node latency visualization.
-window.PingMap = (() => {
-  const LAND = [
-    // North America
-    'M70,72 L135,55 L195,58 L245,88 L268,120 L250,155 L220,175 L195,192 L180,218 L155,215 L138,185 L110,165 L85,130 Z',
-    // Greenland
-    'M295,38 L355,32 L380,62 L352,95 L312,88 Z',
-    // South America
-    'M215,232 L260,240 L296,278 L286,325 L258,365 L238,402 L222,395 L215,345 L202,292 Z',
-    // Europe
-    'M448,78 L495,62 L548,68 L565,98 L540,126 L505,134 L478,125 L452,135 L438,112 Z',
-    // UK / Ireland
-    'M432,96 L445,92 L448,110 L435,114 Z',
-    // Africa
-    'M442,154 L498,148 L545,162 L578,205 L568,265 L535,332 L498,342 L475,295 L465,245 L435,212 L430,178 Z',
-    // Madagascar
-    'M578,288 L590,285 L588,318 L575,315 Z',
-    // Asia
-    'M555,68 L660,52 L775,58 L845,82 L832,120 L795,148 L772,188 L735,215 L698,218 L665,205 L635,218 L602,195 L568,175 L548,138 Z',
-    // Japan
-    'M822,128 L838,122 L845,148 L828,162 L818,152 Z',
-    // Southeast Asia / Indonesia
-    'M735,235 L775,238 L792,252 L748,255 Z',
-    'M798,242 L835,245 L842,258 L802,256 Z',
-    // Australia
-    'M778,295 L848,292 L878,325 L868,365 L825,375 L782,355 L768,325 Z',
-    // New Zealand
-    'M898,362 L912,358 L915,385 L898,388 Z',
-  ];
+// Visualization module:
+// 1. "china": ITDog-style China provincial choropleth map (ECharts + Aliyun DataV GeoJSON, graceful fallback)
+// 2. "world": Zero-dependency dot-matrix world map with target flight arcs
+// 3. "bars":  Compact horizontal latency comparison bars with min-max range & sparklines
+window.PingViz = (() => {
+  const COLORS = { idle: '#3b82f6', g: '#22c55e', y: '#eab308', o: '#f97316', r: '#ef4444', x: '#6b7280' };
 
-  const COLORS = {
-    idle: '#3b82f6',
-    g: '#22c55e',
-    y: '#eab308',
-    o: '#f97316',
-    r: '#ef4444',
-    x: '#6b7280',
+  // Map English/short Chinese province names from ip-api to DataV GeoJSON names
+  const PROV_MAP = {
+    'beijing': '北京市', '北京': '北京市', 'tianjin': '天津市', '天津': '天津市',
+    'shanghai': '上海市', '上海': '上海市', 'chongqing': '重庆市', '重庆': '重庆市',
+    'hebei': '河北省', '河北': '河北省', 'shanxi': '山西省', '山西': '山西省',
+    'liaoning': '辽宁省', '辽宁': '辽宁省', 'jilin': '吉林省', '吉林': '吉林省',
+    'heilongjiang': '黑龙江省', '黑龙江': '黑龙江省', 'jiangsu': '江苏省', '江苏': '江苏省',
+    'zhejiang': '浙江省', '浙江': '浙江省', 'anhui': '安徽省', '安徽': '安徽省',
+    'fujian': '福建省', '福建': '福建省', 'jiangxi': '江西省', '江西': '江西省',
+    'shandong': '山东省', '山东': '山东省', 'henan': '河南省', '河南': '河南省',
+    'hubei': '湖北省', '湖北': '湖北省', 'hunan': '湖南省', '湖南': '湖南省',
+    'guangdong': '广东省', '广东': '广东省', 'hainan': '海南省', '海南': '海南省',
+    'sichuan': '四川省', '四川': '四川省', 'guizhou': '贵州省', '贵州': '贵州省',
+    'yunnan': '云南省', '云南': '云南省', 'shaanxi': '陕西省', '陕西': '陕西省',
+    'gansu': '甘肃省', '甘肃': '甘肃省', 'qinghai': '青海省', '青海': '青海省',
+    'taiwan': '台湾省', '台湾': '台湾省',
+    'inner mongolia': '内蒙古自治区', '内蒙古': '内蒙古自治区',
+    'guangxi': '广西壮族自治区', '广西': '广西壮族自治区',
+    'tibet': '西藏自治区', '西藏': '西藏自治区',
+    'ningxia': '宁夏回族自治区', '宁夏': '宁夏回族自治区',
+    'xinjiang': '新疆维吾尔自治区', '新疆': '新疆维吾尔自治区',
+    'hong kong': '香港特别行政区', '香港': '香港特别行政区',
+    'macao': '澳门特别行政区', 'macau': '澳门特别行政区', '澳门': '澳门特别行政区',
   };
 
-  function project(lat, lon) {
-    return [((lon + 180) / 360) * 1000, ((90 - lat) / 180) * 480];
+  function normProvince(n) {
+    for (const raw of [n.region, n.city, n.country]) {
+      if (!raw) continue;
+      const low = raw.trim().toLowerCase().replace(/ province$| city$| autonomous region$/, '');
+      if (PROV_MAP[low]) return PROV_MAP[low];
+      for (const [k, v] of Object.entries(PROV_MAP)) {
+        if (low.includes(k)) return v;
+      }
+    }
+    return '';
   }
 
-  function render(container, items) {
-    const withGeo = items.filter((it) => it.node && (it.node.lat || it.node.lon));
-    if (!withGeo.length) {
-      container.style.display = 'none';
+  let echartsState = 'idle'; // idle | loading | ready | failed
+  let chinaPromise = null;
+  let chartInst = null;
+  let lastContainer = null;
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src; s.async = true;
+      s.onload = resolve; s.onerror = reject;
+      document.head.appendChild(s);
+    });
+  }
+
+  function ensureChinaMap() {
+    if (echartsState === 'ready') return Promise.resolve(true);
+    if (echartsState === 'failed') return Promise.resolve(false);
+    if (chinaPromise) return chinaPromise;
+    echartsState = 'loading';
+    chinaPromise = (async () => {
+      try {
+        if (!window.echarts) {
+          await loadScript('https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js');
+        }
+        const resp = await fetch('https://geo.datav.aliyun.com/areas_v3/bound/100000_full.json');
+        if (!resp.ok) throw new Error('geojson failed');
+        const geo = await resp.json();
+        window.echarts.registerMap('china', geo);
+        echartsState = 'ready';
+        return true;
+      } catch {
+        echartsState = 'failed';
+        return false;
+      }
+    })();
+    return chinaPromise;
+  }
+
+  function renderChina(container, items, targetGeo, onReady) {
+    if (echartsState !== 'ready') {
+      if (echartsState === 'failed') {
+        renderBars(container, items);
+        return;
+      }
+      if (!container.querySelector('.echarts-box')) {
+        container.innerHTML = '<div class="echarts-box" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px">正在加载中国省级地图...</div>';
+      }
+      const first = !chinaPromise;
+      const p = ensureChinaMap();
+      if (first) p.then((ok) => { if (onReady) onReady(ok); });
       return;
     }
-    container.style.display = '';
-    const grid = [];
-    for (let y = 80; y < 480; y += 80) grid.push(`<line x1="0" y1="${y}" x2="1000" y2="${y}" class="map-grid"/>`);
-    for (let x = 100; x < 1000; x += 100) grid.push(`<line x1="${x}" y1="0" x2="${x}" y2="480" class="map-grid"/>`);
 
-    const dots = withGeo.map((it) => {
-      const [x, y] = project(it.node.lat, it.node.lon);
-      const col = COLORS[it.color] || COLORS.idle;
-      const tip = `${it.node.name} (${[it.node.country, it.node.city].filter(Boolean).join(' · ') || '-'})\n${it.label}`;
-      const pulse = it.active ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="12" fill="${col}" opacity="0.28"><animate attributeName="r" from="5" to="16" dur="1.4s" repeatCount="indefinite"/><animate attributeName="opacity" from="0.5" to="0" dur="1.4s" repeatCount="indefinite"/></circle>` : '';
-      return `<g class="map-node">${pulse}<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5" fill="${col}" stroke="#0f1419" stroke-width="1.5"><title>${esc(tip)}</title></circle></g>`;
-    }).join('');
+    let box = container.querySelector('.echarts-box');
+    if (!box || lastContainer !== container) {
+      if (chartInst) { chartInst.dispose(); chartInst = null; }
+      container.innerHTML = '<div class="echarts-box"></div>';
+      box = container.querySelector('.echarts-box');
+      chartInst = window.echarts.init(box);
+      lastContainer = container;
+      window.addEventListener('resize', () => chartInst && chartInst.resize());
+    }
 
-    container.innerHTML = `
-      <div class="map-head">
-        <span class="muted">节点延迟分布（共 ${withGeo.length} 个定位节点）</span>
-        <span class="map-legend">
-          <span><i style="background:${COLORS.g}"></i>&lt;50ms</span>
-          <span><i style="background:${COLORS.y}"></i>50-150ms</span>
-          <span><i style="background:${COLORS.o}"></i>150-250ms</span>
-          <span><i style="background:${COLORS.r}"></i>&gt;250ms/异常</span>
-        </span>
-      </div>
-      <svg viewBox="0 0 1000 480" class="world-map" preserveAspectRatio="xMidYMid meet">
-        ${grid.join('')}
-        ${LAND.map((d) => `<path d="${d}" class="map-land"/>`).join('')}
-        ${dots}
-      </svg>`;
+    // Aggregate average latency per province
+    const byProv = new Map();
+    const scatter = [];
+    for (const it of items) {
+      const p = normProvince(it.node);
+      if (p && it.avg != null) {
+        const cur = byProv.get(p) || { sum: 0, cnt: 0 };
+        cur.sum += it.avg; cur.cnt++;
+        byProv.set(p, cur);
+      } else if (p && it.err && !byProv.has(p)) {
+        byProv.set(p, { sum: 9999, cnt: 1 });
+      }
+      if (it.node.lat || it.node.lon) {
+        scatter.push({
+          name: it.node.name,
+          value: [it.node.lon, it.node.lat, it.avg != null ? it.avg : (it.err ? 9999 : -1)],
+          labelText: `${it.node.city || it.node.name} ${it.avg != null ? fmtMs(it.avg) + 'ms' : (it.err ? '超时' : '')}`,
+          itemStyle: { color: COLORS[it.color] || COLORS.idle },
+        });
+      }
+    }
+
+    const mapData = [];
+    for (const [name, v] of byProv.entries()) {
+      mapData.push({ name, value: +(v.sum / v.cnt).toFixed(1) });
+    }
+
+    const lines = [];
+    const targetPts = [];
+    if (targetGeo && (targetGeo.lat || targetGeo.lon)) {
+      targetPts.push({
+        name: `目标 ${targetGeo.city || targetGeo.country || targetGeo.ip}`,
+        value: [targetGeo.lon, targetGeo.lat],
+      });
+      for (const it of items) {
+        if (it.node.lat || it.node.lon) {
+          lines.push({
+            coords: [[it.node.lon, it.node.lat], [targetGeo.lon, targetGeo.lat]],
+            lineStyle: { color: COLORS[it.color] || COLORS.idle },
+          });
+        }
+      }
+    }
+
+    chartInst.setOption({
+      backgroundColor: 'transparent',
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: '#161c24',
+        borderColor: '#283342',
+        textStyle: { color: '#e6edf3', fontSize: 12 },
+        formatter: (p) => {
+          if (p.seriesType === 'map') {
+            if (p.value == null || isNaN(p.value)) return `${p.name}：暂无节点`;
+            return p.value >= 9999 ? `${p.name}：超时/不可达` : `${p.name}：平均 ${p.value} ms`;
+          }
+          if (p.seriesType === 'effectScatter' || p.seriesType === 'scatter') {
+            const v = p.value?.[2];
+            if (v == null) return p.name;
+            if (v < 0) return `${p.name}：测试中`;
+            return v >= 9999 ? `${p.name}：超时/异常` : `${p.name}：${v.toFixed(1)} ms`;
+          }
+          return p.name;
+        },
+      },
+      visualMap: {
+        show: false,
+        type: 'piecewise',
+        seriesIndex: 0,
+        pieces: [
+          { min: 0, lt: 50, color: '#166534' },
+          { min: 50, lt: 150, color: '#854d0e' },
+          { min: 150, lt: 250, color: '#9a3412' },
+          { min: 250, color: '#991b1b' },
+        ],
+      },
+      geo: {
+        map: 'china',
+        roam: false,
+        zoom: 1.22,
+        center: [104.5, 36],
+        itemStyle: { areaColor: '#1d2530', borderColor: '#334155', borderWidth: 0.9 },
+        emphasis: { itemStyle: { areaColor: '#2a374a' }, label: { show: false } },
+      },
+      series: [
+        {
+          type: 'map',
+          geoIndex: 0,
+          data: mapData,
+        },
+        {
+          type: 'lines',
+          coordinateSystem: 'geo',
+          zlevel: 2,
+          effect: { show: true, period: 3.5, trailLength: 0.35, symbolSize: 4 },
+          lineStyle: { width: 1.4, opacity: 0.65, curveness: 0.22 },
+          data: lines,
+        },
+        {
+          type: 'effectScatter',
+          coordinateSystem: 'geo',
+          zlevel: 3,
+          rippleEffect: { brushType: 'stroke', scale: 3 },
+          symbolSize: 8,
+          label: {
+            show: scatter.length <= 12,
+            position: 'right',
+            distance: 6,
+            formatter: (p) => p.data.labelText,
+            color: '#e6edf3',
+            fontSize: 11,
+            backgroundColor: 'rgba(15,20,25,.75)',
+            padding: [2, 5],
+            borderRadius: 4,
+          },
+          data: scatter,
+        },
+        {
+          type: 'scatter',
+          coordinateSystem: 'geo',
+          zlevel: 4,
+          symbol: 'pin',
+          symbolSize: 22,
+          itemStyle: { color: '#3b82f6' },
+          label: { show: true, position: 'top', distance: 4, formatter: '{b}', color: '#93c5fd', fontSize: 11, fontWeight: 'bold' },
+          data: targetPts,
+        },
+      ],
+    }, true);
   }
 
-  return { render };
+  // Dot-matrix world map (zero external dependencies)
+  const LAND_BOXES = [
+    [-165, 52, -125, 70], [-130, 30, -70, 62], [-105, 15, -82, 30],
+    [-78, -12, -36, 10], [-72, -52, -48, -12], [-48, 60, -20, 76],
+    [-10, 36, 42, 64], [5, 56, 30, 70], [-17, 12, 48, 36], [10, -34, 42, 12],
+    [42, 42, 142, 72], [45, 12, 122, 42], [100, -8, 125, 22], [128, 31, 146, 45],
+    [114, -38, 153, -12], [166, -46, 178, -35],
+  ];
+  function isLand(lon, lat) {
+    for (const [x1, y1, x2, y2] of LAND_BOXES) if (lon >= x1 && lon <= x2 && lat >= y1 && lat <= y2) return true;
+    return false;
+  }
+  function proj(lat, lon) { return [((lon + 180) / 360) * 760, ((90 - lat) / 180) * 320]; }
+  const WORLD_DOTS = (() => {
+    let out = '';
+    for (let lat = -54; lat <= 74; lat += 5.2) {
+      for (let lon = -170; lon <= 176; lon += 5.2) {
+        if (isLand(lon, lat)) {
+          const [x, y] = proj(lat, lon);
+          out += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.45" fill="#64748b" opacity="0.32"/>`;
+        }
+      }
+    }
+    return out;
+  })();
+
+  function renderWorld(container, items, targetGeo) {
+    if (chartInst) { chartInst.dispose(); chartInst = null; lastContainer = null; }
+    const withGeo = items.filter((it) => it.node && (it.node.lat || it.node.lon));
+    let arcs = '', targetMark = '';
+    if (targetGeo && (targetGeo.lat || targetGeo.lon)) {
+      const [tx, ty] = proj(targetGeo.lat, targetGeo.lon);
+      arcs = withGeo.map((it) => {
+        const [x, y] = proj(it.node.lat, it.node.lon);
+        const col = COLORS[it.color] || COLORS.idle;
+        const mx = (x + tx) / 2, my = Math.min(y, ty) - Math.max(18, Math.hypot(x - tx, y - ty) * 0.2);
+        return `<path d="M${x.toFixed(1)},${y.toFixed(1)} Q${mx.toFixed(1)},${my.toFixed(1)} ${tx.toFixed(1)},${ty.toFixed(1)}" fill="none" stroke="${col}" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.85"/>`;
+      }).join('');
+      targetMark = `<g>
+        <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="10" fill="#3b82f6" opacity="0.25"/>
+        <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="4.5" fill="#3b82f6" stroke="#0d1218" stroke-width="1.5"/>
+        <text x="${tx.toFixed(1)}" y="${(ty - 10).toFixed(1)}" text-anchor="middle" fill="#93c5fd" font-size="11" font-weight="700">★ ${esc(targetGeo.city || targetGeo.country || targetGeo.ip)}</text>
+      </g>`;
+    }
+
+    const dots = withGeo.map((it, idx) => {
+      const [x, y] = proj(it.node.lat, it.node.lon);
+      const col = COLORS[it.color] || COLORS.idle;
+      const dx = it.node.lon > 110 ? 9 : -9;
+      const anchor = it.node.lon > 110 ? 'start' : 'end';
+      const dy = idx % 2 === 0 ? -7 : 13;
+      const lbl = `${it.node.city || it.node.name}${it.avg != null ? ' · ' + fmtMs(it.avg) + 'ms' : ''}`;
+      return `<g>
+        <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="8" fill="${col}" opacity="0.22"/>
+        <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="${col}" stroke="#0d1218" stroke-width="1.5"><title>${esc(it.node.name + ' ' + it.label)}</title></circle>
+        ${withGeo.length <= 12 ? `<text x="${(x + dx).toFixed(1)}" y="${(y + dy).toFixed(1)}" text-anchor="${anchor}" fill="#e6edf3" font-size="10.5" font-weight="600">${esc(lbl)}</text>` : ''}
+      </g>`;
+    }).join('');
+
+    container.innerHTML = `<svg viewBox="0 0 760 320" class="world-map" preserveAspectRatio="xMidYMid meet">${WORLD_DOTS}${arcs}${targetMark}${dots}</svg>`;
+  }
+
+  function sparkline(seq, col) {
+    const ok = seq.filter((s) => s && !s.timeout && !s.error).map((s) => s.rtt_ms);
+    if (!ok.length) return '';
+    const min = Math.min(...ok) * 0.85, max = Math.max(...ok) * 1.15 || 1;
+    const W = 58, H = 20;
+    const pts = seq.map((s, i) => {
+      if (!s || s.timeout || s.error) return null;
+      const x = seq.length <= 1 ? W / 2 : (i / (seq.length - 1)) * (W - 6) + 3;
+      const y = H - 3 - ((s.rtt_ms - min) / (max - min || 1)) * (H - 6);
+      return [x, y];
+    }).filter(Boolean);
+    const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    return `<svg width="${W}" height="${H}" style="flex-shrink:0"><path d="${d}" fill="none" stroke="${col}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>${pts.map((p) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2" fill="${col}"/>`).join('')}</svg>`;
+  }
+
+  function renderBars(container, items) {
+    if (chartInst) { chartInst.dispose(); chartInst = null; lastContainer = null; }
+    const sorted = [...items].sort((a, b) => (a.avg ?? 99999) - (b.avg ?? 99999));
+    const maxVal = Math.max(80, ...sorted.map((x) => x.max || x.avg || 0)) * 1.08;
+    container.innerHTML = `<div class="cmp-list">${sorted.map((it) => {
+      const col = COLORS[it.color] || COLORS.idle;
+      const avgPct = it.avg != null ? Math.min(100, (it.avg / maxVal) * 100) : 0;
+      const minPct = it.min != null ? Math.min(100, (it.min / maxVal) * 100) : 0;
+      const maxPct = it.max != null ? Math.min(100, (it.max / maxVal) * 100) : 0;
+      return `<div class="cmp-item">
+        <div class="cmp-name"><b>${esc(it.node.name)}</b><small>${esc(location_(it.node))} · ${esc(it.node.isp || '-')}</small></div>
+        <div class="cmp-bar-wrap">
+          <div class="cmp-track">
+            <div class="cmp-fill" style="width:${avgPct.toFixed(1)}%;background:${col}"></div>
+            ${it.min != null ? `<div class="cmp-range" style="left:${minPct.toFixed(1)}%;width:${Math.max(1, maxPct - minPct).toFixed(1)}%"></div>` : ''}
+          </div>
+          <div class="cmp-minmax"><span>min ${fmtMs(it.min)}</span><span>max ${fmtMs(it.max)}</span></div>
+        </div>
+        ${sparkline(it.seq || [], col)}
+        <div class="cmp-val"><b style="color:${col}">${it.avg != null ? fmtMs(it.avg) + ' ms' : (it.err ? '异常' : '...')}</b><small>丢包 ${it.loss != null ? it.loss.toFixed(0) + '%' : '-'}</small></div>
+      </div>`;
+    }).join('')}</div>`;
+  }
+
+  return {
+    render(mode, container, items, targetGeo, onReady) {
+      if (mode === 'china') renderChina(container, items, targetGeo, onReady);
+      else if (mode === 'world') renderWorld(container, items, targetGeo);
+      else renderBars(container, items);
+    },
+  };
 })();
