@@ -1,0 +1,6 @@
+dist/
+data/
+agent.json
+*.exe
+.idea/
+.vscode/

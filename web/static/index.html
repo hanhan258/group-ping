@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Group Ping · 多节点聚合延迟测试</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header>
+  <div class="logo">Group<span>Ping</span></div>
+  <nav><a href="./" class="active">测试</a><a href="admin.html">管理</a></nav>
+</header>
+<main>
+  <div class="card">
+    <form id="form" class="row" autocomplete="off">
+      <input id="target" class="big" placeholder="输入 IP 或域名，例如 1.1.1.1 / example.com" required />
+      <select id="kind">
+        <option value="ping">ICMP Ping</option>
+        <option value="tcping">TCP Ping</option>
+      </select>
+      <input id="port" type="number" min="1" max="65535" value="443" style="width:90px;display:none" title="端口" />
+      <select id="count" title="次数">
+        <option value="4">4 次</option>
+        <option value="6">6 次</option>
+        <option value="10">10 次</option>
+      </select>
+      <select id="ipv" title="IP 版本">
+        <option value="0">自动</option>
+        <option value="4">IPv4</option>
+        <option value="6">IPv6</option>
+      </select>
+      <button id="go" type="submit">开始测试</button>
+    </form>
+    <div class="row" style="margin-top:12px">
+      <span class="muted" id="nodeInfo">加载节点中...</span>
+      <button type="button" class="ghost sm" id="selAll">全选</button>
+      <button type="button" class="ghost sm" id="selNone">全不选</button>
+    </div>
+    <div class="node-picker" id="picker"></div>
+  </div>
+
+  <div class="card" id="resultCard" style="display:none">
+    <div class="summary" id="summary"></div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="sortable" data-k="name">节点</th>
+            <th class="sortable" data-k="loc">位置</th>
+            <th>运营商</th>
+            <th>目标 IP</th>
+            <th class="num sortable" data-k="loss">丢包</th>
+            <th class="num sortable" data-k="min">最小</th>
+            <th class="num sortable" data-k="avg">平均 ▲</th>
+            <th class="num sortable" data-k="max">最大</th>
+            <th class="num sortable" data-k="stddev">抖动</th>
+            <th>实时</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+  <p id="msg" class="err"></p>
+</main>
+<footer>Group Ping · 结果单位为毫秒 (ms)</footer>
+<script src="common.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

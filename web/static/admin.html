@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Group Ping · 管理</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header>
+  <div class="logo">Group<span>Ping</span></div>
+  <nav><a href="./">测试</a><a href="admin.html" class="active">管理</a><a href="#" id="logout" style="display:none">退出</a></nav>
+</header>
+<main>
+  <div class="card" id="login" style="display:none;max-width:420px;margin:60px auto">
+    <h2>管理员登录</h2>
+    <form id="loginForm" class="row">
+      <input id="adminToken" type="password" placeholder="管理令牌（见服务端启动日志）" style="flex:1" />
+      <button>登录</button>
+    </form>
+    <p class="err" id="loginErr"></p>
+  </div>
+
+  <div id="app" style="display:none">
+    <div class="card">
+      <h2>➕ 添加节点</h2>
+      <form id="tokenForm" class="grid2">
+        <label>令牌类型
+          <select id="tType">
+            <option value="once">一次性（加单台）</option>
+            <option value="shared">共享（批量部署）</option>
+          </select>
+        </label>
+        <label>最多使用次数（0 = 不限）<input id="tMax" type="number" min="0" value="0" disabled /></label>
+        <label>有效期（小时，0 = 永久）<input id="tExp" type="number" min="0" value="24" /></label>
+        <label>默认标签（逗号分隔）<input id="tTags" placeholder="如 aliyun,hk" /></label>
+        <label>备注<input id="tNote" placeholder="可选" /></label>
+        <label>&nbsp;<button>生成安装命令</button></label>
+      </form>
+      <div id="cmdBox" style="display:none;margin-top:14px">
+        <div class="muted">在目标 Linux 服务器上以 root 执行：</div>
+        <pre class="cmd" id="cmdInstall"></pre>
+        <div class="muted">或使用 Docker：</div>
+        <pre class="cmd" id="cmdDocker"></pre>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="tabs">
+        <button class="active" data-tab="nodes">节点 <span id="nodeCount"></span></button>
+        <button data-tab="tokens">注册令牌</button>
+      </div>
+      <div id="tab-nodes" class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>状态</th><th>名称</th><th>位置</th><th>运营商</th><th>IP</th><th>系统</th><th>版本</th><th>标签</th><th>最后在线</th><th>操作</th>
+          </tr></thead>
+          <tbody id="nodeRows"></tbody>
+        </table>
+      </div>
+      <div id="tab-tokens" class="table-wrap" style="display:none">
+        <table>
+          <thead><tr><th>类型</th><th>备注</th><th>使用</th><th>标签</th><th>过期时间</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="tokenRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</main>
+<script src="common.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>
