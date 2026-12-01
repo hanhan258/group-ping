@@ -2,21 +2,27 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/hanhan258/group-ping/internal/agent"
 	"github.com/hanhan258/group-ping/internal/netutil"
 	"github.com/hanhan258/group-ping/internal/protocol"
 	"github.com/hanhan258/group-ping/internal/version"
@@ -31,6 +37,7 @@ type Config struct {
 	DistDir    string
 	TrustProxy bool
 	Geo        bool
+	LocalNode  bool
 	RatePerMin int
 }
 
@@ -39,6 +46,7 @@ type Server struct {
 	cfg        Config
 	store      *Store
 	hub        *Hub
+	alerter    *alerter
 	limiter    *rateLimiter
 	adminToken string
 	static     fs.FS
@@ -50,11 +58,22 @@ func New(cfg Config, static fs.FS, installTpl []byte) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	hub := NewHub()
 	s := &Server{
-		cfg: cfg, store: st, hub: NewHub(), limiter: newRateLimiter(cfg.RatePerMin),
-		static: static, installTpl: installTpl,
+		cfg: cfg, store: st, hub: hub, alerter: newAlerter(st, hub),
+		limiter: newRateLimiter(cfg.RatePerMin), static: static, installTpl: installTpl,
 	}
 	s.adminToken = st.AdminToken(cfg.AdminToken)
+
+	if cfg.LocalNode {
+		host, _ := os.Hostname()
+		ln := st.EnsureLocalNode(host, runtime.GOOS, runtime.GOARCH, version.Version, agent.HasIPv6())
+		hub.SetLocal(ln.ID, ln.Enabled)
+		log.Printf("已启用内置本机节点: %s (%s)", ln.Name, ln.ID)
+		if cfg.Geo {
+			go s.refreshGeo(ln.ID, "")
+		}
+	}
 	return s, nil
 }
 
@@ -75,9 +94,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/admin/nodes", s.admin(s.handleAdminNodes))
 	mux.HandleFunc("PATCH /api/admin/nodes/{id}", s.admin(s.handleAdminUpdateNode))
 	mux.HandleFunc("DELETE /api/admin/nodes/{id}", s.admin(s.handleAdminDeleteNode))
+	mux.HandleFunc("POST /api/admin/nodes/{id}/upgrade", s.admin(s.handleAdminUpgradeNode))
+	mux.HandleFunc("POST /api/admin/upgrade-all", s.admin(s.handleAdminUpgradeAll))
 	mux.HandleFunc("GET /api/admin/tokens", s.admin(s.handleAdminTokens))
 	mux.HandleFunc("POST /api/admin/tokens", s.admin(s.handleAdminCreateToken))
 	mux.HandleFunc("DELETE /api/admin/tokens/{id}", s.admin(s.handleAdminDeleteToken))
+	mux.HandleFunc("GET /api/admin/alerts", s.admin(s.handleAdminGetAlerts))
+	mux.HandleFunc("PUT /api/admin/alerts", s.admin(s.handleAdminSetAlerts))
+	mux.HandleFunc("POST /api/admin/alerts/test", s.admin(s.handleAdminTestAlert))
 	// static
 	mux.Handle("GET /", http.FileServerFS(s.static))
 	return logRequests(mux)
@@ -159,6 +183,7 @@ type publicNode struct {
 	Lat         float64  `json:"lat"`
 	Lon         float64  `json:"lon"`
 	IPv6        bool     `json:"ipv6"`
+	BuiltIn     bool     `json:"built_in,omitempty"`
 	Online      bool     `json:"online"`
 	Tags        []string `json:"tags"`
 }
@@ -167,7 +192,7 @@ func (s *Server) toPublic(n Node) publicNode {
 	return publicNode{
 		ID: n.ID, Name: n.Name, Country: n.Country, CountryCode: n.CountryCode, Region: n.Region,
 		City: n.City, ISP: n.ISP, ASN: n.ASN, Lat: n.Lat, Lon: n.Lon, IPv6: n.IPv6,
-		Online: s.hub.IsOnline(n.ID), Tags: n.Tags,
+		BuiltIn: n.BuiltIn, Online: s.hub.IsOnline(n.ID), Tags: n.Tags,
 	}
 }
 
@@ -221,29 +246,67 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 // handleMeasure starts a measurement and streams results via SSE.
 func (s *Server) handleMeasure(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	target, err := netutil.NormalizeTarget(q.Get("target"))
-	if err != nil {
-		writeErr(w, 400, err.Error())
-		return
-	}
 	kind := q.Get("kind")
-	if kind != protocol.KindTCPing {
+	switch kind {
+	case protocol.KindTCPing, protocol.KindHTTP, protocol.KindDNS:
+	default:
 		kind = protocol.KindPing
 	}
+
 	count, _ := strconv.Atoi(q.Get("count"))
 	port, _ := strconv.Atoi(q.Get("port"))
 	ipv, _ := strconv.Atoi(q.Get("ipv"))
+
+	ctx := r.Context()
+	rawTarget := q.Get("target")
+	var target, resolvedStr string
+	var needV6 bool
+
+	switch kind {
+	case protocol.KindHTTP:
+		normURL, host, err := netutil.NormalizeHTTPTarget(rawTarget)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		target = normURL
+		resolved, err := netutil.Resolve(ctx, host, ipv)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		resolvedStr = resolved.String()
+		needV6 = ipv == 6 || resolved.Is6()
+	case protocol.KindDNS:
+		t, err := netutil.NormalizeTarget(rawTarget)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if _, err := netip.ParseAddr(t); err == nil {
+			writeErr(w, 400, "DNS 解析测试请输入域名")
+			return
+		}
+		target = t
+		needV6 = ipv == 6
+	default:
+		t, err := netutil.NormalizeTarget(rawTarget)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		target = t
+		resolved, err := netutil.Resolve(ctx, target, ipv)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		resolvedStr = resolved.String()
+		needV6 = ipv == 6 || resolved.Is6()
+	}
+
 	task := protocol.Task{Kind: kind, Target: target, Count: count, Port: port, IPVersion: ipv, IntervalMs: 1000}
 	task.Sanitize()
-
-	// server-side validation of resolved address (agents re-check locally)
-	ctx := r.Context()
-	resolved, err := netutil.Resolve(ctx, target, task.IPVersion)
-	if err != nil {
-		writeErr(w, 400, err.Error())
-		return
-	}
-	needV6 := task.IPVersion == 6 || resolved.Is6()
 
 	if !s.limiter.Allow(s.clientIP(r)) {
 		writeErr(w, 429, "请求过于频繁，请稍后再试")
@@ -290,7 +353,7 @@ func (s *Server) handleMeasure(w http.ResponseWriter, r *http.Request) {
 
 	mid := randHex(6)
 	send("start", map[string]any{
-		"id": mid, "target": target, "resolved": resolved.String(), "kind": kind,
+		"id": mid, "target": target, "resolved": resolvedStr, "kind": kind,
 		"count": task.Count, "port": task.Port, "nodes": nodes,
 	})
 
@@ -397,6 +460,8 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 
 	ac := &agentConn{nodeID: node.ID, conn: conn, cancel: cancel}
 	log.Printf("节点上线: %s (%s) %s", node.Name, node.ID, remoteIP)
+	s.alerter.OnOnline(*node)
+
 	s.hub.serve(ctx, ac, func(h protocol.Hello) {
 		updated, _ := s.store.UpdateNode(node.ID, func(n *Node) {
 			n.Version, n.OS, n.Arch, n.IPv6 = h.Version, h.OS, h.Arch, h.IPv6
@@ -419,7 +484,9 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 			go s.refreshGeo(updated.ID, remoteIP)
 		}
 	})
-	s.store.UpdateNode(node.ID, func(n *Node) { n.LastSeen = time.Now() })
+	if cur, ok := s.store.UpdateNode(node.ID, func(n *Node) { n.LastSeen = time.Now() }); ok {
+		s.alerter.OnOffline(*cur)
+	}
 	log.Printf("节点离线: %s (%s)", node.Name, node.ID)
 }
 
@@ -430,6 +497,10 @@ func (s *Server) refreshGeo(id, ip string) {
 	if err != nil {
 		log.Printf("geo lookup %s: %v", ip, err)
 		return
+	}
+	resolvedIP := ip
+	if resolvedIP == "" {
+		resolvedIP = g.Query
 	}
 	asn := ""
 	if f := strings.Fields(g.AS); len(f) > 0 {
@@ -443,11 +514,20 @@ func (s *Server) refreshGeo(id, ip string) {
 	prefix := fmt.Sprintf("%s-%s-%s-", g.CountryCode, city, isp)
 	seq := s.store.CountNamePrefix(prefix, id) + 1
 	s.store.UpdateNode(id, func(n *Node) {
-		n.GeoIP = ip
+		if resolvedIP != "" {
+			n.GeoIP = resolvedIP
+			if n.IP == "" || n.BuiltIn {
+				n.IP = resolvedIP
+			}
+		}
 		n.Country, n.CountryCode, n.Region, n.City = g.Country, g.CountryCode, g.RegionName, g.City
 		n.Lat, n.Lon, n.ISP, n.ASN = g.Lat, g.Lon, isp, asn
 		if n.NameAuto {
-			n.Name = fmt.Sprintf("%s%02d", prefix, seq)
+			if n.BuiltIn {
+				n.Name = fmt.Sprintf("本机 · %s-%s", city, isp)
+			} else {
+				n.Name = fmt.Sprintf("%s%02d", prefix, seq)
+			}
 		}
 	})
 }
@@ -496,7 +576,9 @@ func (s *Server) handleAdminUpdateNode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "节点不存在")
 		return
 	}
-	if !n.Enabled {
+	if n.BuiltIn {
+		s.hub.SetLocal(n.ID, n.Enabled)
+	} else if !n.Enabled {
 		s.hub.Kick(n.ID)
 	}
 	writeJSON(w, 200, adminNode{Node: *n, Online: s.hub.IsOnline(n.ID)})
@@ -510,6 +592,74 @@ func (s *Server) handleAdminDeleteNode(w http.ResponseWriter, r *http.Request) {
 	}
 	s.hub.Kick(id)
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) agentBinaryInfo(osName, arch string) (string, string, error) {
+	ext := ""
+	if osName == "windows" {
+		ext = ".exe"
+	}
+	name := fmt.Sprintf("group-ping-agent-%s-%s%s", osName, arch, ext)
+	p := filepath.Join(s.cfg.DistDir, name)
+	f, err := os.Open(p)
+	if err != nil {
+		return "", "", fmt.Errorf("未找到目标平台二进制: %s", name)
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", "", err
+	}
+	return "/download/" + name, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func (s *Server) handleAdminUpgradeNode(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	n, ok := s.store.GetNode(id)
+	if !ok {
+		writeErr(w, 404, "节点不存在")
+		return
+	}
+	if n.BuiltIn {
+		writeErr(w, 400, "内置本机节点随服务端一起升级")
+		return
+	}
+	if !s.hub.IsOnline(id) {
+		writeErr(w, 409, "节点不在线")
+		return
+	}
+	dlURL, sum, err := s.agentBinaryInfo(n.OS, n.Arch)
+	if err != nil {
+		writeErr(w, 404, err.Error())
+		return
+	}
+	u := protocol.Upgrade{Version: version.Version, URL: dlURL, SHA256: sum}
+	if err := s.hub.SendUpgrade(r.Context(), id, u); err != nil {
+		writeErr(w, 500, "下发升级指令失败: "+err.Error())
+		return
+	}
+	log.Printf("已下发升级指令给 %s (%s) -> %s", n.Name, n.ID, dlURL)
+	writeJSON(w, 200, map[string]any{"ok": true, "version": version.Version})
+}
+
+func (s *Server) handleAdminUpgradeAll(w http.ResponseWriter, r *http.Request) {
+	sent, skipped := 0, 0
+	for _, n := range s.store.ListNodes() {
+		if n.BuiltIn || !s.hub.IsOnline(n.ID) {
+			continue
+		}
+		dlURL, sum, err := s.agentBinaryInfo(n.OS, n.Arch)
+		if err != nil {
+			skipped++
+			continue
+		}
+		if err := s.hub.SendUpgrade(r.Context(), n.ID, protocol.Upgrade{Version: version.Version, URL: dlURL, SHA256: sum}); err != nil {
+			skipped++
+			continue
+		}
+		sent++
+	}
+	writeJSON(w, 200, map[string]any{"sent": sent, "skipped": skipped, "version": version.Version})
 }
 
 func (s *Server) handleAdminTokens(w http.ResponseWriter, r *http.Request) {
@@ -538,6 +688,41 @@ func (s *Server) handleAdminCreateToken(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleAdminDeleteToken(w http.ResponseWriter, r *http.Request) {
 	if !s.store.DeleteToken(r.PathValue("id")) {
 		writeErr(w, 404, "令牌不存在")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAdminGetAlerts(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, s.store.GetAlertConfig())
+}
+
+func (s *Server) handleAdminSetAlerts(w http.ResponseWriter, r *http.Request) {
+	var req AlertConfig
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeErr(w, 400, "请求格式错误")
+		return
+	}
+	req.WebhookURL = strings.TrimSpace(req.WebhookURL)
+	saved := s.store.SetAlertConfig(req)
+	writeJSON(w, 200, saved)
+}
+
+func (s *Server) handleAdminTestAlert(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		WebhookURL string `json:"webhook_url"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req)
+	u := strings.TrimSpace(req.WebhookURL)
+	if u == "" {
+		u = s.store.GetAlertConfig().WebhookURL
+	}
+	if u == "" {
+		writeErr(w, 400, "请先填写 Webhook URL")
+		return
+	}
+	if err := sendWebhook(r.Context(), u, "test", "[Group Ping] 测试告警", "这是一条来自 Group Ping 的 Webhook 测试消息。"); err != nil {
+		writeErr(w, 502, "发送失败: "+err.Error())
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})

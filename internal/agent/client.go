@@ -84,7 +84,7 @@ func session(ctx context.Context, cfg *Config) error {
 	host, _ := os.Hostname()
 	send(protocol.Hello{
 		Type: protocol.TypeHello, Version: version.Version, OS: runtime.GOOS,
-		Arch: runtime.GOARCH, Hostname: host, IPv6: hasIPv6(),
+		Arch: runtime.GOARCH, Hostname: host, IPv6: HasIPv6(),
 	})
 
 	// keepalive
@@ -133,10 +133,15 @@ func session(ctx context.Context, cfg *Config) error {
 					defer func() { <-sem }()
 					tctx, c := context.WithTimeout(ctx, 2*time.Minute)
 					defer c()
-					runTask(tctx, t, send)
+					RunTask(tctx, t, send)
 				}()
 			default:
 				send(protocol.Done{Type: protocol.TypeDone, ID: t.ID, Error: "节点繁忙"})
+			}
+		case protocol.TypeUpgrade:
+			var u protocol.Upgrade
+			if json.Unmarshal(data, &u) == nil && u.URL != "" {
+				go selfUpgrade(cfg, u)
 			}
 		}
 	}

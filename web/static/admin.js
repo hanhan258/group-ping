@@ -26,7 +26,7 @@
   $('#loginForm').onsubmit = async (e) => {
     e.preventDefault();
     token = $('#adminToken').value.trim();
-    try { await refresh(); localStorage.setItem('gp_admin', token); showApp(); } catch {}
+    try { await refresh(); await loadAlerts(); localStorage.setItem('gp_admin', token); showApp(); } catch {}
   };
   $('#logout').onclick = (e) => { e.preventDefault(); localStorage.removeItem('gp_admin'); token = ''; showLogin(); };
 
@@ -35,6 +35,8 @@
       document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
       $('#tab-nodes').style.display = b.dataset.tab === 'nodes' ? '' : 'none';
       $('#tab-tokens').style.display = b.dataset.tab === 'tokens' ? '' : 'none';
+      $('#tab-alerts').style.display = b.dataset.tab === 'alerts' ? '' : 'none';
+      $('#upgradeAll').style.display = b.dataset.tab === 'nodes' ? '' : 'none';
     };
   });
 
@@ -68,6 +70,14 @@
     } catch (err) { alert(err.message); }
   };
 
+  $('#upgradeAll').onclick = async () => {
+    if (!confirm('向所有在线远程节点下发升级指令？节点将下载新版二进制并自动重启。')) return;
+    try {
+      const r = await api('POST', 'upgrade-all');
+      alert(`已下发升级给 ${r.sent} 个节点（跳过 ${r.skipped} 个），目标版本: ${r.version}`);
+    } catch (err) { alert(err.message); }
+  };
+
   function ago(ts) {
     if (!ts || ts.startsWith('0001')) return '-';
     const s = (Date.now() - new Date(ts)) / 1000;
@@ -83,19 +93,20 @@
     $('#nodeRows').innerHTML = nodes.map((n) => `
       <tr data-id="${esc(n.id)}">
         <td><span class="dot ${n.online ? 'on' : ''}"></span>${n.enabled ? (n.online ? '在线' : '离线') : '<span class="muted">已禁用</span>'}</td>
-        <td><span class="flag">${flag(n.country_code)}</span>${esc(n.name)}${n.hostname && n.hostname !== n.name ? ` <small class="muted">${esc(n.hostname)}</small>` : ''}</td>
+        <td><span class="flag">${flag(n.country_code)}</span>${esc(n.name)}${n.built_in ? '<span class="badge">内置</span>' : ''}${n.hostname && n.hostname !== n.name ? ` <small class="muted">${esc(n.hostname)}</small>` : ''}</td>
         <td class="muted">${esc(location_(n))}</td>
         <td class="muted">${esc(n.isp || '-')} <small>${esc(n.asn)}</small></td>
         <td class="muted">${esc(n.ip || '-')}${n.ipv6 ? ' <span class="tag">v6</span>' : ''}</td>
         <td class="muted">${esc(n.os)}/${esc(n.arch)}</td>
         <td class="muted">${esc(n.version)}</td>
-        <td>${(n.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</td>
+        <td>${(n.tags && n.tags.length) ? n.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('') : '<span class="muted">-</span>'}</td>
         <td class="muted">${n.online ? '-' : ago(n.last_seen)}</td>
         <td>
           <button class="ghost sm" data-act="rename">改名</button>
           <button class="ghost sm" data-act="tags">标签</button>
+          ${!n.built_in && n.online ? '<button class="ghost sm" data-act="upgrade">升级</button>' : ''}
           <button class="ghost sm" data-act="toggle">${n.enabled ? '禁用' : '启用'}</button>
-          <button class="danger sm" data-act="delete">删除</button>
+          ${!n.built_in ? '<button class="danger sm" data-act="delete">删除</button>' : ''}
         </td>
       </tr>`).join('') || '<tr><td colspan="10" class="empty">还没有节点，在上方生成安装命令即可添加</td></tr>';
     window._nodes = nodes;
@@ -114,6 +125,10 @@
         const t = prompt('标签（逗号分隔）', (n.tags || []).join(','));
         if (t === null) return;
         await api('PATCH', 'nodes/' + id, { tags: t.split(',').map((s) => s.trim()).filter(Boolean) });
+      } else if (b.dataset.act === 'upgrade') {
+        if (!confirm(`向节点 ${n.name} 下发升级指令？`)) return;
+        const r = await api('POST', 'nodes/' + id + '/upgrade');
+        alert(`已下发升级指令（版本 ${r.version}），节点将在几秒内重启上线`);
       } else if (b.dataset.act === 'toggle') {
         await api('PATCH', 'nodes/' + id, { enabled: !n.enabled });
       } else if (b.dataset.act === 'delete') {
@@ -156,6 +171,44 @@
     }
   };
 
+  // alerts
+  async function loadAlerts() {
+    const a = await api('GET', 'alerts');
+    $('#aEnabled').checked = !!a.enabled;
+    $('#aURL').value = a.webhook_url || '';
+    $('#aDelay').value = a.delay_sec || 30;
+  }
+
+  $('#alertForm').onsubmit = async (e) => {
+    e.preventDefault();
+    $('#aMsg').textContent = '';
+    try {
+      await api('PUT', 'alerts', {
+        enabled: $('#aEnabled').checked,
+        webhook_url: $('#aURL').value.trim(),
+        delay_sec: +$('#aDelay').value || 30,
+      });
+      $('#aMsg').className = 'ok';
+      $('#aMsg').textContent = '已保存';
+    } catch (err) {
+      $('#aMsg').className = 'err';
+      $('#aMsg').textContent = err.message;
+    }
+  };
+
+  $('#aTest').onclick = async () => {
+    $('#aMsg').className = 'muted';
+    $('#aMsg').textContent = '发送中...';
+    try {
+      await api('POST', 'alerts/test', { webhook_url: $('#aURL').value.trim() });
+      $('#aMsg').className = 'ok';
+      $('#aMsg').textContent = '测试消息已发送';
+    } catch (err) {
+      $('#aMsg').className = 'err';
+      $('#aMsg').textContent = err.message;
+    }
+  };
+
   async function refresh() {
     const [nodes, tks] = await Promise.all([api('GET', 'nodes'), api('GET', 'tokens')]);
     tokens = tks;
@@ -166,7 +219,7 @@
   (async () => {
     try { info = await (await fetch('api/info')).json(); } catch {}
     if (!token) return showLogin();
-    try { await refresh(); showApp(); } catch {}
+    try { await refresh(); await loadAlerts(); showApp(); } catch {}
     setInterval(() => { if (token && $('#app').style.display !== 'none') refresh().catch(() => {}); }, 5000);
   })();
 })();

@@ -10,18 +10,21 @@ const (
 	TypeTask    = "task"
 	TypeResult  = "result"
 	TypeDone    = "done"
+	TypeUpgrade = "upgrade"
 )
 
 // Task kinds.
 const (
 	KindPing   = "ping"
 	KindTCPing = "tcping"
+	KindHTTP   = "http"
+	KindDNS    = "dns"
 )
 
 // Limits enforced on both server and agent side.
 const (
 	MaxCount     = 10
-	MaxTimeoutMs = 5000
+	MaxTimeoutMs = 10000
 	MinInterval  = 200
 )
 
@@ -45,6 +48,13 @@ type Welcome struct {
 	Name   string `json:"name"`
 }
 
+type Upgrade struct {
+	Type    string `json:"type"`
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	SHA256  string `json:"sha256"`
+}
+
 type Task struct {
 	Type       string `json:"type"`
 	ID         string `json:"id"`
@@ -59,14 +69,31 @@ type Task struct {
 
 // Sanitize clamps task parameters into safe bounds.
 func (t *Task) Sanitize() {
-	if t.Count <= 0 {
-		t.Count = 4
+	if t.Kind == KindDNS {
+		t.Count = 1
+	} else if t.Kind == KindHTTP {
+		if t.Count <= 0 {
+			t.Count = 1
+		}
+		if t.Count > 4 {
+			t.Count = 4
+		}
+	} else {
+		if t.Count <= 0 {
+			t.Count = 4
+		}
+		if t.Count > MaxCount {
+			t.Count = MaxCount
+		}
 	}
-	if t.Count > MaxCount {
-		t.Count = MaxCount
+	maxT := 5000
+	defT := 2000
+	if t.Kind == KindHTTP {
+		maxT = MaxTimeoutMs
+		defT = 8000
 	}
-	if t.TimeoutMs <= 0 || t.TimeoutMs > MaxTimeoutMs {
-		t.TimeoutMs = 2000
+	if t.TimeoutMs <= 0 || t.TimeoutMs > maxT {
+		t.TimeoutMs = defT
 	}
 	if t.IntervalMs < MinInterval {
 		t.IntervalMs = 1000
@@ -83,28 +110,34 @@ func (t *Task) Sanitize() {
 }
 
 type Result struct {
-	Type    string  `json:"type"`
-	ID      string  `json:"id"`
-	Seq     int     `json:"seq"`
-	IP      string  `json:"ip,omitempty"`
-	RTT     float64 `json:"rtt_ms"`
-	TTL     int     `json:"ttl,omitempty"`
-	Timeout bool    `json:"timeout,omitempty"`
-	Error   string  `json:"error,omitempty"`
+	Type       string   `json:"type"`
+	ID         string   `json:"id"`
+	Seq        int      `json:"seq"`
+	IP         string   `json:"ip,omitempty"`
+	RTT        float64  `json:"rtt_ms"`
+	TTL        int      `json:"ttl,omitempty"`
+	HTTPStatus int      `json:"http_status,omitempty"`
+	DNSRecords []string `json:"dns_records,omitempty"`
+	Detail     string   `json:"detail,omitempty"`
+	Timeout    bool     `json:"timeout,omitempty"`
+	Error      string   `json:"error,omitempty"`
 }
 
 type Done struct {
-	Type   string  `json:"type"`
-	ID     string  `json:"id"`
-	IP     string  `json:"ip,omitempty"`
-	Sent   int     `json:"sent"`
-	Recv   int     `json:"recv"`
-	Loss   float64 `json:"loss"`
-	Min    float64 `json:"min"`
-	Avg    float64 `json:"avg"`
-	Max    float64 `json:"max"`
-	StdDev float64 `json:"stddev"`
-	Error  string  `json:"error,omitempty"`
+	Type       string   `json:"type"`
+	ID         string   `json:"id"`
+	IP         string   `json:"ip,omitempty"`
+	Sent       int      `json:"sent"`
+	Recv       int      `json:"recv"`
+	Loss       float64  `json:"loss"`
+	Min        float64  `json:"min"`
+	Avg        float64  `json:"avg"`
+	Max        float64  `json:"max"`
+	StdDev     float64  `json:"stddev"`
+	HTTPStatus int      `json:"http_status,omitempty"`
+	DNSRecords []string `json:"dns_records,omitempty"`
+	Detail     string   `json:"detail,omitempty"`
+	Error      string   `json:"error,omitempty"`
 }
 
 // Marshal is a helper that ignores errors for well-formed structs.

@@ -7,8 +7,16 @@
   let ctrl = null;
   let count = 4;
 
-  const kindSel = $('#kind'), portIn = $('#port');
-  kindSel.onchange = () => (portIn.style.display = kindSel.value === 'tcping' ? '' : 'none');
+  const kindSel = $('#kind'), portIn = $('#port'), countSel = $('#count'), targetIn = $('#target');
+  function syncKindUI() {
+    const k = kindSel.value;
+    portIn.style.display = k === 'tcping' ? '' : 'none';
+    countSel.style.display = k === 'dns' ? 'none' : '';
+    if (k === 'http') targetIn.placeholder = '输入 URL 或域名，例如 https://www.cloudflare.com';
+    else if (k === 'dns') targetIn.placeholder = '输入域名，例如 www.baidu.com';
+    else targetIn.placeholder = '输入 IP 或域名，例如 1.1.1.1 / example.com';
+  }
+  kindSel.onchange = syncKindUI;
 
   async function loadNodes() {
     try {
@@ -19,6 +27,7 @@
       firstLoad = false;
     }
     renderPicker();
+    renderMap();
   }
 
   function renderPicker() {
@@ -31,6 +40,20 @@
         <span class="dot ${n.online ? 'on' : ''}"></span><span class="flag">${flag(n.country_code)}</span>${esc(n.name)}${n.ipv6 ? ' <small class="muted">v6</small>' : ''}
       </span>`;
     }).join('') || '<span class="muted">暂无节点，请到管理页面添加</span>';
+  }
+
+  function renderMap() {
+    if (!window.PingMap) return;
+    const items = (rows.size ? [...rows.values()].map((r) => {
+      const st = r.done && !r.done.error ? r.done : liveStat(r);
+      const err = (r.done && r.done.error) || (r.done && r.done.recv === 0);
+      const col = err ? 'r' : st.avg != null ? latClass(st.avg) : 'idle';
+      const label = err ? (r.done.error || '全部超时') : st.avg != null ? `平均 ${fmtMs(st.avg)} ms` : '测试中...';
+      return { node: r.node, color: col, label, active: !r.done };
+    }) : nodes.filter((n) => n.online).map((n) => ({
+      node: n, color: 'idle', label: '在线就绪', active: false,
+    })));
+    window.PingMap.render($('#mapCard'), items);
   }
 
   $('#picker').onclick = (e) => {
@@ -92,9 +115,10 @@
         if (!s) return '<i class="p"></i>';
         if (s.timeout || s.error) return `<i class="x" title="${esc(s.error || '超时')}"></i>`;
         const h = Math.max(3, Math.min(18, 3 + Math.log2(1 + s.rtt_ms) * 1.8));
-        return `<i class="${latClass(s.rtt_ms)}" style="height:${h}px" title="${fmtMs(s.rtt_ms)} ms"></i>`;
+        return `<i class="${latClass(s.rtt_ms)}" style="height:${h}px" title="${fmtMs(s.rtt_ms)} ms${s.detail ? ' · ' + esc(s.detail) : ''}"></i>`;
       }).join('');
       const err = r.done && r.done.error;
+      const detail = (r.done && r.done.detail) || [...r.seq].reverse().find((s) => s && s.detail)?.detail || '';
       const lossCls = loss === 0 ? 'lat-g' : loss < 50 ? 'lat-o' : 'lat-r';
       return `<tr>
         <td><span class="flag">${flag(r.node.country_code)}</span>${esc(r.node.name)}</td>
@@ -107,13 +131,20 @@
         <td class="num lat-${latClass(st.avg)}"><b>${fmtMs(st.avg)}</b></td>
         <td class="num lat-${latClass(st.max)}">${fmtMs(st.max)}</td>
         <td class="num muted">${fmtMs(st.stddev)}</td>`}
-        <td><span class="bars">${bars}</span>${r.done ? '' : ' <small class="muted">…</small>'}</td>
+        <td><div class="row" style="gap:8px;flex-wrap:nowrap"><span class="bars">${bars}</span>${detail ? `<span class="detail" title="${esc(detail)}">${esc(detail)}</span>` : ''}${r.done ? '' : '<small class="muted">…</small>'}</div></td>
       </tr>`;
     }).join('');
     renderSummary();
+    renderMap();
   }
 
   let meta = null;
+  function kindLabel(m) {
+    if (m.kind === 'tcping') return 'TCP:' + m.port;
+    if (m.kind === 'http') return 'HTTP';
+    if (m.kind === 'dns') return 'DNS';
+    return 'ICMP';
+  }
   function renderSummary() {
     if (!meta) return;
     const all = [...rows.values()];
@@ -122,8 +153,8 @@
     const best = avgs.length ? Math.min(...avgs) : null;
     const mean = avgs.length ? avgs.reduce((a, b) => a + b, 0) / avgs.length : null;
     $('#summary').innerHTML = `
-      <span>目标<b>${esc(meta.target)}</b>${meta.resolved !== meta.target ? ` <span class="muted">(${esc(meta.resolved)})</span>` : ''}</span>
-      <span>类型<b>${meta.kind === 'tcping' ? 'TCP:' + meta.port : 'ICMP'}</b></span>
+      <span>目标<b>${esc(meta.target)}</b>${meta.resolved && meta.resolved !== meta.target ? ` <span class="muted">(${esc(meta.resolved)})</span>` : ''}</span>
+      <span>类型<b>${kindLabel(meta)}</b></span>
       <span>进度<b>${finished}/${all.length}</b></span>
       <span>最快<b class="lat-${latClass(best)}">${fmtMs(best)}</b></span>
       <span>平均<b class="lat-${latClass(mean)}">${fmtMs(mean)}</b></span>`;
@@ -143,10 +174,10 @@
     const ids = [...selected].filter((id) => nodes.find((n) => n.id === id && n.online));
     if (!ids.length) { $('#msg').textContent = '请至少选择一个在线节点'; return; }
     const p = new URLSearchParams({
-      target: $('#target').value.trim(), kind: kindSel.value, count: $('#count').value,
+      target: targetIn.value.trim(), kind: kindSel.value, count: countSel.value,
       ipv: $('#ipv').value, port: portIn.value, nodes: ids.join(','),
     });
-    history.replaceState(null, '', '?' + new URLSearchParams({ t: $('#target').value.trim(), k: kindSel.value, p: portIn.value }));
+    history.replaceState(null, '', '?' + new URLSearchParams({ t: targetIn.value.trim(), k: kindSel.value, p: portIn.value }));
     rows = new Map(); meta = null;
     const btn = $('#go'); btn.disabled = true; btn.textContent = '测试中...';
     ctrl = new AbortController();
@@ -175,11 +206,11 @@
     }
   };
 
-  // restore from URL
   const qs = new URLSearchParams(location.search);
-  if (qs.get('t')) $('#target').value = qs.get('t');
-  if (qs.get('k')) { kindSel.value = qs.get('k'); kindSel.onchange(); }
+  if (qs.get('t')) targetIn.value = qs.get('t');
+  if (qs.get('k')) kindSel.value = qs.get('k');
   if (qs.get('p')) portIn.value = qs.get('p');
+  syncKindUI();
 
   loadNodes();
   setInterval(loadNodes, 15000);

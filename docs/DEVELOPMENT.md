@@ -152,6 +152,7 @@ Server（命令行参数或环境变量）：
 | `-dist` | `GP_DIST` | `dist` | Agent 二进制目录 |
 | `-trust-proxy` | `GP_TRUST_PROXY` | `false` | 是否信任 `X-Forwarded-For` |
 | `-geo` | `GP_GEO` | `true` | 是否自动查询 IP 归属 |
+| `-local-node` | `GP_LOCAL_NODE` | `true` | 是否默认启用内置本机测速节点 |
 | `-rate` | `GP_RATE` | `10` | 每 IP 每分钟测试次数 |
 
 Agent 配置文件 `/etc/group-ping/agent.json`：`{"server": "...", "node_id": "...", "secret": "..."}`
@@ -180,7 +181,7 @@ ICMP 权限：
 ## 9. 路线图
 
 - [x] **M1 MVP**：Agent / Server / 实时 Ping / TCP Ping / 一键安装 / 注册令牌 / 自动识别 / 管理后台
-- [ ] **M2 运维**：Agent 自动升级（签名校验、灰度）、掉线告警（Telegram / Webhook）、Docker 镜像
-- [ ] **M3 能力**：MTR / Traceroute、HTTP 测速、DNS 解析对比、地图可视化
+- [x] **M2 运维**：默认内置本机节点、Agent 在线升级（SHA-256 校验、单节点/全量）、掉线与恢复告警 Webhook（飞书/钉钉/企微/Discord/通用）、Docker 镜像
+- [x] **M3 能力**：HTTP/HTTPS 测速（状态码 + DNS/TCP/TLS/TTFB 细分）、DNS 解析对比、零依赖内置延迟分布地图（MTR / Traceroute 待后续迭代）
 - [ ] **M4 社区**：用户体系、节点归属与共享策略、贡献排行榜
 - [ ] **M5 监控**：定时任务 + 时序库（VictoriaMetrics）+ 延迟曲线（SmokePing 风格）

@@ -36,10 +36,18 @@ type Node struct {
 	ASN         string    `json:"asn"`
 	IPv6        bool      `json:"ipv6"`
 	Enabled     bool      `json:"enabled"`
+	BuiltIn     bool      `json:"built_in,omitempty"`
 	Tags        []string  `json:"tags"`
 	TokenID     string    `json:"token_id"`
 	CreatedAt   time.Time `json:"created_at"`
 	LastSeen    time.Time `json:"last_seen"`
+}
+
+// AlertConfig controls offline/recovery webhook notifications.
+type AlertConfig struct {
+	Enabled    bool   `json:"enabled"`
+	WebhookURL string `json:"webhook_url"`
+	DelaySec   int    `json:"delay_sec"`
 }
 
 // Token is a registration token used to enroll new nodes.
@@ -70,6 +78,7 @@ func (t *Token) Valid(now time.Time) bool {
 
 type state struct {
 	AdminToken string            `json:"admin_token"`
+	Alerts     AlertConfig       `json:"alerts"`
 	Nodes      map[string]*Node  `json:"nodes"`
 	Tokens     map[string]*Token `json:"tokens"`
 }
@@ -136,6 +145,67 @@ func (st *Store) AdminToken(override string) string {
 		st.saveLocked()
 	}
 	return st.s.AdminToken
+}
+
+func (st *Store) GetAlertConfig() AlertConfig {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	c := st.s.Alerts
+	if c.DelaySec <= 0 {
+		c.DelaySec = 30
+	}
+	return c
+}
+
+func (st *Store) SetAlertConfig(c AlertConfig) AlertConfig {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if c.DelaySec < 5 {
+		c.DelaySec = 5
+	}
+	if c.DelaySec > 600 {
+		c.DelaySec = 600
+	}
+	st.s.Alerts = c
+	st.saveLocked()
+	return c
+}
+
+// EnsureLocalNode creates or refreshes the built-in local node ("local").
+func (st *Store) EnsureLocalNode(hostname, osName, arch, ver string, ipv6 bool) *Node {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	now := time.Now()
+	n, ok := st.s.Nodes["local"]
+	if !ok {
+		n = &Node{
+			ID:        "local",
+			Name:      "本机节点",
+			NameAuto:  true,
+			Hostname:  hostname,
+			OS:        osName,
+			Arch:      arch,
+			Version:   ver,
+			IPv6:      ipv6,
+			Enabled:   true,
+			BuiltIn:   true,
+			Tags:      []string{"local"},
+			CreatedAt: now,
+			LastSeen:  now,
+		}
+		st.s.Nodes["local"] = n
+	} else {
+		n.Hostname = hostname
+		n.OS = osName
+		n.Arch = arch
+		n.Version = ver
+		n.IPv6 = ipv6
+		n.BuiltIn = true
+		n.LastSeen = now
+	}
+	st.saveLocked()
+	c := *n
+	return &c
 }
 
 // ---- tokens ----

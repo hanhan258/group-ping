@@ -36,3 +36,19 @@ func TestNormalizeTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeHTTPTarget(t *testing.T) {
+	u, host, err := NormalizeHTTPTarget("example.com/path?a=1")
+	if err != nil || u != "https://example.com/path?a=1" || host != "example.com" {
+		t.Fatalf("got %q %q %v", u, host, err)
+	}
+	u, host, err = NormalizeHTTPTarget("http://1.1.1.1:8080/test")
+	if err != nil || u != "http://1.1.1.1:8080/test" || host != "1.1.1.1" {
+		t.Fatalf("got %q %q %v", u, host, err)
+	}
+	for _, bad := range []string{"", "ftp://example.com", "http://127.0.0.1/", "https://192.168.1.1/"} {
+		if _, _, err := NormalizeHTTPTarget(bad); err == nil {
+			t.Errorf("NormalizeHTTPTarget(%q) expected error", bad)
+		}
+	}
+}

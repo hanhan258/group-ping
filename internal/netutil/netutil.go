@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -94,6 +95,32 @@ func NormalizeTarget(t string) (string, error) {
 		return "", ErrForbidden
 	}
 	return low, nil
+}
+
+// NormalizeHTTPTarget validates an HTTP/HTTPS URL (adding https:// if scheme is omitted)
+// and returns the normalized URL and validated host.
+func NormalizeHTTPTarget(raw string) (string, string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", "", ErrEmpty
+	}
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", "", ErrInvalid
+	}
+	host, err := NormalizeTarget(u.Hostname())
+	if err != nil {
+		return "", "", err
+	}
+	if p := u.Port(); p != "" {
+		if _, err := net.LookupPort("tcp", p); err != nil {
+			return "", "", ErrInvalid
+		}
+	}
+	return u.String(), host, nil
 }
 
 // Resolve resolves target to a single public IP. ipVersion: 0 auto (prefer v4), 4 or 6.

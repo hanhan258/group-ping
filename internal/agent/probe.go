@@ -2,14 +2,19 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net"
+	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	probing "github.com/prometheus-community/pro-bing"
@@ -18,13 +23,21 @@ import (
 	"github.com/hanhan258/group-ping/internal/protocol"
 )
 
-type emitFunc func(v any)
+type EmitFunc func(v any)
 
-// runTask executes a sanitized task, emitting Result messages and a final Done.
-func runTask(ctx context.Context, t protocol.Task, emit emitFunc) {
+// RunTask executes a sanitized task, emitting Result messages and a final Done.
+func RunTask(ctx context.Context, t protocol.Task, emit EmitFunc) {
 	t.Sanitize()
-	done := protocol.Done{Type: protocol.TypeDone, ID: t.ID}
+	switch t.Kind {
+	case protocol.KindHTTP:
+		runHTTP(ctx, t, emit)
+		return
+	case protocol.KindDNS:
+		runDNS(ctx, t, emit)
+		return
+	}
 
+	done := protocol.Done{Type: protocol.TypeDone, ID: t.ID}
 	target, err := netutil.NormalizeTarget(t.Target)
 	if err != nil {
 		done.Error = err.Error()
@@ -87,6 +100,220 @@ func runTask(ctx context.Context, t protocol.Task, emit emitFunc) {
 		}
 	}
 	fillStats(&done, rtts)
+	emit(done)
+}
+
+func runHTTP(ctx context.Context, t protocol.Task, emit EmitFunc) {
+	done := protocol.Done{Type: protocol.TypeDone, ID: t.ID}
+	rawURL, _, err := netutil.NormalizeHTTPTarget(t.Target)
+	if err != nil {
+		done.Error = err.Error()
+		emit(done)
+		return
+	}
+
+	var rtts []float64
+	for seq := 1; seq <= t.Count; seq++ {
+		if ctx.Err() != nil {
+			break
+		}
+		start := time.Now()
+		res := httpOnce(ctx, rawURL, t.IPVersion, t.TimeoutMs)
+		res.Type = protocol.TypeResult
+		res.ID = t.ID
+		res.Seq = seq
+		done.Sent++
+		if res.IP != "" {
+			done.IP = res.IP
+		}
+		if res.Error == "" && !res.Timeout {
+			rtts = append(rtts, res.RTT)
+			done.Recv++
+			done.HTTPStatus = res.HTTPStatus
+			done.Detail = res.Detail
+		}
+		emit(res)
+		if seq < t.Count {
+			wait := time.Duration(t.IntervalMs)*time.Millisecond - time.Since(start)
+			if wait > 0 {
+				select {
+				case <-ctx.Done():
+				case <-time.After(wait):
+				}
+			}
+		}
+	}
+	if done.Recv == 0 && done.Error == "" {
+		done.Error = "HTTP 请求失败或超时"
+	}
+	fillStats(&done, rtts)
+	emit(done)
+}
+
+func httpOnce(ctx context.Context, rawURL string, ipVersion, timeoutMs int) protocol.Result {
+	var res protocol.Result
+	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+	defer cancel()
+
+	var resolvedIP string
+	var dnsDur, connDur, tlsDur, ttfbDur time.Duration
+	var connStart, tlsStart, reqStart time.Time
+
+	dialer := &net.Dialer{Timeout: time.Duration(timeoutMs) * time.Millisecond}
+	tr := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(dctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ds := time.Now()
+			ip, err := netutil.Resolve(dctx, host, ipVersion)
+			dnsDur = time.Since(ds)
+			if err != nil {
+				return nil, err
+			}
+			resolvedIP = ip.String()
+			return dialer.DialContext(dctx, "tcp", net.JoinHostPort(ip.String(), port))
+		},
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: false},
+	}
+	defer tr.CloseIdleConnections()
+
+	trace := &httptrace.ClientTrace{
+		ConnectStart:         func(_, _ string) { connStart = time.Now() },
+		ConnectDone:          func(_, _ string, _ error) { if !connStart.IsZero() { connDur = time.Since(connStart) } },
+		TLSHandshakeStart:    func() { tlsStart = time.Now() },
+		TLSHandshakeDone:     func(_ tls.ConnectionState, _ error) { if !tlsStart.IsZero() { tlsDur = time.Since(tlsStart) } },
+		GotFirstResponseByte: func() { ttfbDur = time.Since(reqStart) },
+	}
+
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(reqCtx, trace), http.MethodGet, rawURL, nil)
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	req.Header.Set("User-Agent", "group-ping/1.0")
+
+	cli := &http.Client{
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	reqStart = time.Now()
+	resp, err := cli.Do(req)
+	res.IP = resolvedIP
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || reqCtx.Err() == context.DeadlineExceeded {
+			res.Timeout = true
+			return res
+		}
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() {
+			res.Timeout = true
+			return res
+		}
+		res.Error = err.Error()
+		return res
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 256<<10))
+	_ = resp.Body.Close()
+
+	total := time.Since(reqStart)
+	res.HTTPStatus = resp.StatusCode
+	if ttfbDur > 0 {
+		res.RTT = round2(float64(ttfbDur.Microseconds()) / 1000)
+	} else {
+		res.RTT = round2(float64(total.Microseconds()) / 1000)
+	}
+	parts := []string{fmt.Sprintf("HTTP %d", resp.StatusCode)}
+	if dnsDur > 0 {
+		parts = append(parts, fmt.Sprintf("DNS %.0fms", float64(dnsDur.Microseconds())/1000))
+	}
+	if connDur > 0 {
+		parts = append(parts, fmt.Sprintf("TCP %.0fms", float64(connDur.Microseconds())/1000))
+	}
+	if tlsDur > 0 {
+		parts = append(parts, fmt.Sprintf("TLS %.0fms", float64(tlsDur.Microseconds())/1000))
+	}
+	parts = append(parts, fmt.Sprintf("总计 %.0fms", float64(total.Microseconds())/1000))
+	res.Detail = strings.Join(parts, " · ")
+	return res
+}
+
+func runDNS(ctx context.Context, t protocol.Task, emit EmitFunc) {
+	done := protocol.Done{Type: protocol.TypeDone, ID: t.ID}
+	target, err := netutil.NormalizeTarget(t.Target)
+	if err != nil {
+		done.Error = err.Error()
+		emit(done)
+		return
+	}
+	if _, err := netip.ParseAddr(target); err == nil {
+		done.Error = "DNS 解析测试请输入域名"
+		emit(done)
+		return
+	}
+
+	dctx, cancel := context.WithTimeout(ctx, time.Duration(t.TimeoutMs)*time.Millisecond)
+	defer cancel()
+
+	network := "ip"
+	switch t.IPVersion {
+	case 4:
+		network = "ip4"
+	case 6:
+		network = "ip6"
+	}
+
+	start := time.Now()
+	addrs, err := net.DefaultResolver.LookupNetIP(dctx, network, target)
+	elapsed := float64(time.Since(start).Microseconds()) / 1000
+	cname, _ := net.DefaultResolver.LookupCNAME(dctx, target)
+	cname = strings.TrimSuffix(cname, ".")
+
+	res := protocol.Result{Type: protocol.TypeResult, ID: t.ID, Seq: 1}
+	done.Sent = 1
+	if err != nil || len(addrs) == 0 {
+		if errors.Is(err, context.DeadlineExceeded) {
+			res.Timeout = true
+			done.Error = "DNS 查询超时"
+		} else {
+			msg := "无法解析"
+			if err != nil {
+				msg = err.Error()
+			}
+			res.Error = msg
+			done.Error = msg
+		}
+		emit(res)
+		fillStats(&done, nil)
+		emit(done)
+		return
+	}
+
+	var recs []string
+	for _, a := range addrs {
+		recs = append(recs, a.Unmap().String())
+	}
+	detail := strings.Join(recs, ", ")
+	if cname != "" && !strings.EqualFold(cname, target) {
+		detail = "CNAME " + cname + " → " + detail
+	}
+
+	res.IP = recs[0]
+	res.RTT = round2(elapsed)
+	res.DNSRecords = recs
+	res.Detail = detail
+
+	done.IP = recs[0]
+	done.Recv = 1
+	done.DNSRecords = recs
+	done.Detail = detail
+	emit(res)
+	fillStats(&done, []float64{elapsed})
 	emit(done)
 }
 
@@ -172,8 +399,8 @@ func fillStats(d *protocol.Done, rtts []float64) {
 
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
-// hasIPv6 checks whether the host has a global IPv6 route.
-func hasIPv6() bool {
+// HasIPv6 checks whether the host has a global IPv6 route.
+func HasIPv6() bool {
 	c, err := net.DialTimeout("udp6", "[2001:4860:4860::8888]:53", 2*time.Second)
 	if err != nil {
 		return false

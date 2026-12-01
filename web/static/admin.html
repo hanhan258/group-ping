@@ -46,10 +46,15 @@
     </div>
 
     <div class="card">
-      <div class="tabs">
-        <button class="active" data-tab="nodes">节点 <span id="nodeCount"></span></button>
-        <button data-tab="tokens">注册令牌</button>
+      <div class="row" style="justify-content:space-between;margin-bottom:14px">
+        <div class="tabs" style="margin-bottom:0">
+          <button class="active" data-tab="nodes">节点 <span id="nodeCount"></span></button>
+          <button data-tab="tokens">注册令牌</button>
+          <button data-tab="alerts">掉线告警</button>
+        </div>
+        <button class="ghost sm" id="upgradeAll">⬆️ 一键升级全部在线节点</button>
       </div>
+
       <div id="tab-nodes" class="table-wrap">
         <table>
           <thead><tr>
@@ -58,11 +63,31 @@
           <tbody id="nodeRows"></tbody>
         </table>
       </div>
+
       <div id="tab-tokens" class="table-wrap" style="display:none">
         <table>
           <thead><tr><th>类型</th><th>备注</th><th>使用</th><th>标签</th><th>过期时间</th><th>状态</th><th>操作</th></tr></thead>
           <tbody id="tokenRows"></tbody>
         </table>
+      </div>
+
+      <div id="tab-alerts" style="display:none;max-width:640px">
+        <form id="alertForm" style="display:flex;flex-direction:column;gap:12px">
+          <label class="inline"><input type="checkbox" id="aEnabled" /> 启用节点离线 / 恢复告警</label>
+          <label style="display:flex;flex-direction:column;gap:4px">
+            <span class="muted">Webhook URL（自动适配飞书、钉钉、企业微信、Discord 及通用 JSON Webhook）</span>
+            <input id="aURL" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;max-width:220px">
+            <span class="muted">离线防抖延迟（秒，5-600）</span>
+            <input id="aDelay" type="number" min="5" max="600" value="30" />
+          </label>
+          <div class="row">
+            <button type="submit">保存配置</button>
+            <button type="button" class="ghost" id="aTest">发送测试告警</button>
+            <span id="aMsg" class="muted"></span>
+          </div>
+        </form>
       </div>
     </div>
   </div>

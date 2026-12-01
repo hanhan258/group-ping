@@ -18,6 +18,8 @@
       <select id="kind">
         <option value="ping">ICMP Ping</option>
         <option value="tcping">TCP Ping</option>
+        <option value="http">HTTP 测速</option>
+        <option value="dns">DNS 解析</option>
       </select>
       <input id="port" type="number" min="1" max="65535" value="443" style="width:90px;display:none" title="端口" />
       <select id="count" title="次数">
@@ -40,6 +42,8 @@
     <div class="node-picker" id="picker"></div>
   </div>
 
+  <div class="card" id="mapCard" style="display:none"></div>
+
   <div class="card" id="resultCard" style="display:none">
     <div class="summary" id="summary"></div>
     <div class="table-wrap">
@@ -55,7 +59,7 @@
             <th class="num sortable" data-k="avg">平均 ▲</th>
             <th class="num sortable" data-k="max">最大</th>
             <th class="num sortable" data-k="stddev">抖动</th>
-            <th>实时</th>
+            <th>实时 / 详情</th>
           </tr>
         </thead>
         <tbody id="rows"></tbody>
@@ -66,6 +70,7 @@
 </main>
 <footer>Group Ping · 结果单位为毫秒 (ms)</footer>
 <script src="common.js"></script>
+<script src="map.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

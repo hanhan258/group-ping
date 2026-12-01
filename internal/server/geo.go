@@ -13,6 +13,7 @@ import (
 type geoInfo struct {
 	Status      string  `json:"status"`
 	Message     string  `json:"message"`
+	Query       string  `json:"query"`
 	Country     string  `json:"country"`
 	CountryCode string  `json:"countryCode"`
 	RegionName  string  `json:"regionName"`
@@ -28,7 +29,7 @@ var geoClient = &http.Client{Timeout: 10 * time.Second}
 
 func lookupGeo(ctx context.Context, ip string) (*geoInfo, error) {
 	u := "http://ip-api.com/json/" + url.PathEscape(ip) +
-		"?fields=status,message,country,countryCode,regionName,city,lat,lon,isp,org,as&lang=zh-CN"
+		"?fields=status,message,query,country,countryCode,regionName,city,lat,lon,isp,org,as&lang=zh-CN"
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	resp, err := geoClient.Do(req)
 	if err != nil {

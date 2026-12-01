@@ -45,6 +45,7 @@ func main() {
 	flag.StringVar(&cfg.DistDir, "dist", env("GP_DIST", "dist"), "Agent 二进制目录")
 	flag.BoolVar(&cfg.TrustProxy, "trust-proxy", envBool("GP_TRUST_PROXY", false), "信任 X-Forwarded-* 头")
 	flag.BoolVar(&cfg.Geo, "geo", envBool("GP_GEO", true), "自动查询节点 IP 归属")
+	flag.BoolVar(&cfg.LocalNode, "local-node", envBool("GP_LOCAL_NODE", true), "默认启用内置本机测速节点")
 	flag.IntVar(&cfg.RatePerMin, "rate", envInt("GP_RATE", 10), "每个 IP 每分钟可发起的测试次数")
 	showVer := flag.Bool("version", false, "显示版本")
 	flag.Parse()
