@@ -145,7 +145,7 @@ Server（命令行参数或环境变量）：
 
 | 参数 | 环境变量 | 默认 | 说明 |
 |---|---|---|---|
-| `-listen` | `GP_LISTEN` | `:8080` | 监听地址 |
+| `-listen` | `GP_LISTEN` | `:28473` | 监听地址 |
 | `-public-url` | `GP_PUBLIC_URL` | 按请求推断 | 安装命令中使用的外部地址 |
 | `-admin-token` | `GP_ADMIN_TOKEN` | 首次启动随机生成并打印 | 管理令牌 |
 | `-data` | `GP_DATA` | `data` | 数据目录 |
@@ -165,10 +165,10 @@ make            # Linux / macOS
 ./scripts/build.ps1   # Windows
 
 # 启动 Server
-./dist/group-ping-server -listen :8080 -public-url http://your-host:8080
+./dist/group-ping-server -listen :28473 -public-url http://your-host:28473
 
 # 本地启动 Agent（开发调试）
-go run ./cmd/agent register -server http://127.0.0.1:8080 -token <TOKEN> -config ./agent.json
+go run ./cmd/agent register -server http://127.0.0.1:28473 -token <TOKEN> -config ./agent.json
 go run ./cmd/agent run -config ./agent.json
 ```
 

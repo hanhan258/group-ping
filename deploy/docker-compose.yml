@@ -19,7 +19,7 @@ services:
     cap_add:
       - NET_RAW
     environment:
-      GP_LISTEN: ":8080"
+      GP_LISTEN: ":28473"
       GP_PUBLIC_URL: "${PUBLIC_URL:-https://${DOMAIN:-localhost}}"
       GP_ADMIN_TOKEN: "${GP_ADMIN_TOKEN:-}"
       GP_TRUST_PROXY: "true"
@@ -28,7 +28,7 @@ services:
     volumes:
       - gp_data:/app/data
     ports:
-      - "${BIND_PORT:-127.0.0.1:8080}:8080"
+      - "${BIND_PORT:-127.0.0.1:28473}:28473"
 
   caddy:
     image: caddy:2-alpine

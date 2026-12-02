@@ -23,7 +23,7 @@ docker compose --profile caddy up -d
 ```
 
 #### B. 任意机器 / 无公网 IP + Cloudflare Tunnel
-在 Cloudflare Zero Trust → Networks → Tunnels 创建隧道，Public Hostname 指向 `http://group-ping:8080`，把 Tunnel Token 填入 `.env` 的 `CF_TUNNEL_TOKEN`：
+在 Cloudflare Zero Trust → Networks → Tunnels 创建隧道，Public Hostname 指向 `http://group-ping:28473`，把 Tunnel Token 填入 `.env` 的 `CF_TUNNEL_TOKEN`：
 ```bash
 cd group-ping/deploy
 cp .env.example .env
@@ -35,7 +35,7 @@ docker compose --profile cloudflare up -d
 ```bash
 git clone https://github.com/hanhan258/group-ping.git && cd group-ping
 make                     # 编译 server 和全部平台的 agent 到 dist/
-./dist/group-ping-server -listen :8080 -public-url http://你的域名或IP:8080
+./dist/group-ping-server -listen :28473 -public-url http://你的域名或IP:28473
 ```
 
 启动日志中会打印**管理令牌**。生产环境建议在前面加 Caddy / Nginx 提供 HTTPS，并开启 `-trust-proxy`。
@@ -44,17 +44,17 @@ make                     # 编译 server 和全部平台的 agent 到 dist/
 
 ### 2. 添加节点
 
-打开 `http://服务器:8080/admin.html`，输入管理令牌 → 「生成安装命令」，在节点服务器上执行：
+打开 `http://服务器:28473/admin.html`，输入管理令牌 → 「生成安装命令」，在节点服务器上执行：
 
 ```bash
-curl -fsSL http://服务器:8080/install.sh | sudo sh -s -- --token <TOKEN>
+curl -fsSL http://服务器:28473/install.sh | sudo sh -s -- --token <TOKEN>
 ```
 
-卸载：`curl -fsSL http://服务器:8080/install.sh | sudo sh -s -- uninstall`
+卸载：`curl -fsSL http://服务器:28473/install.sh | sudo sh -s -- uninstall`
 
 ### 3. 开始测试
 
-打开 `http://服务器:8080/`，输入目标即可。
+打开 `http://服务器:28473/`，输入目标即可。
 
 ## 文档
 

@@ -38,7 +38,7 @@ func envInt(k string, d int) int {
 
 func main() {
 	var cfg server.Config
-	flag.StringVar(&cfg.Listen, "listen", env("GP_LISTEN", ":8080"), "监听地址")
+	flag.StringVar(&cfg.Listen, "listen", env("GP_LISTEN", ":28473"), "监听地址")
 	flag.StringVar(&cfg.PublicURL, "public-url", env("GP_PUBLIC_URL", ""), "对外访问地址，用于生成安装命令")
 	flag.StringVar(&cfg.AdminToken, "admin-token", env("GP_ADMIN_TOKEN", ""), "管理令牌（为空则自动生成并保存）")
 	flag.StringVar(&cfg.DataDir, "data", env("GP_DATA", "data"), "数据目录")
