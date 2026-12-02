@@ -8,6 +8,7 @@ const (
 	TypeHello   = "hello"
 	TypeWelcome = "welcome"
 	TypeTask    = "task"
+	TypeCancel  = "cancel"
 	TypeResult  = "result"
 	TypeDone    = "done"
 	TypeUpgrade = "upgrade"
@@ -19,6 +20,7 @@ const (
 	KindTCPing = "tcping"
 	KindHTTP   = "http"
 	KindDNS    = "dns"
+	KindTrace  = "trace"
 )
 
 // Limits enforced on both server and agent side.
@@ -55,12 +57,27 @@ type Upgrade struct {
 	SHA256  string `json:"sha256"`
 }
 
+type Cancel struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+}
+
+type Hop struct {
+	TTL  int     `json:"ttl"`
+	IP   string  `json:"ip,omitempty"`
+	RTT  float64 `json:"rtt_ms,omitempty"`
+	Loss bool    `json:"loss,omitempty"`
+	Geo  string  `json:"geo,omitempty"`
+	ASN  string  `json:"asn,omitempty"`
+}
+
 type Task struct {
 	Type       string `json:"type"`
 	ID         string `json:"id"`
 	Kind       string `json:"kind"`
 	Target     string `json:"target"`
 	Count      int    `json:"count"`
+	Continuous bool   `json:"continuous,omitempty"`
 	IntervalMs int    `json:"interval_ms"`
 	TimeoutMs  int    `json:"timeout_ms"`
 	Port       int    `json:"port,omitempty"`
@@ -69,8 +86,11 @@ type Task struct {
 
 // Sanitize clamps task parameters into safe bounds.
 func (t *Task) Sanitize() {
-	if t.Kind == KindDNS {
+	if t.Kind == KindDNS || t.Kind == KindTrace {
+		t.Continuous = false
 		t.Count = 1
+	} else if t.Continuous {
+		t.Count = 0
 	} else if t.Kind == KindHTTP {
 		if t.Count <= 0 {
 			t.Count = 1
@@ -118,6 +138,7 @@ type Result struct {
 	TTL        int      `json:"ttl,omitempty"`
 	HTTPStatus int      `json:"http_status,omitempty"`
 	DNSRecords []string `json:"dns_records,omitempty"`
+	Hop        *Hop     `json:"hop,omitempty"`
 	Detail     string   `json:"detail,omitempty"`
 	Timeout    bool     `json:"timeout,omitempty"`
 	Error      string   `json:"error,omitempty"`
@@ -136,6 +157,7 @@ type Done struct {
 	StdDev     float64  `json:"stddev"`
 	HTTPStatus int      `json:"http_status,omitempty"`
 	DNSRecords []string `json:"dns_records,omitempty"`
+	Hops       []Hop    `json:"hops,omitempty"`
 	Detail     string   `json:"detail,omitempty"`
 	Error      string   `json:"error,omitempty"`
 }

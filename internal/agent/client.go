@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -108,6 +109,8 @@ func session(ctx context.Context, cfg *Config) error {
 	}()
 
 	sem := make(chan struct{}, maxConcurrentTasks)
+	var taskMu sync.Mutex
+	running := map[string]context.CancelFunc{}
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -129,14 +132,35 @@ func session(ctx context.Context, cfg *Config) error {
 			}
 			select {
 			case sem <- struct{}{}:
+				dur := 2 * time.Minute
+				if t.Continuous {
+					dur = 30 * time.Minute
+				}
+				tctx, c := context.WithTimeout(ctx, dur)
+				taskMu.Lock()
+				running[t.ID] = c
+				taskMu.Unlock()
 				go func() {
-					defer func() { <-sem }()
-					tctx, c := context.WithTimeout(ctx, 2*time.Minute)
-					defer c()
+					defer func() {
+						c()
+						taskMu.Lock()
+						delete(running, t.ID)
+						taskMu.Unlock()
+						<-sem
+					}()
 					RunTask(tctx, t, send)
 				}()
 			default:
 				send(protocol.Done{Type: protocol.TypeDone, ID: t.ID, Error: "节点繁忙"})
+			}
+		case protocol.TypeCancel:
+			var m protocol.Cancel
+			if json.Unmarshal(data, &m) == nil && m.ID != "" {
+				taskMu.Lock()
+				if c, ok := running[m.ID]; ok {
+					c()
+				}
+				taskMu.Unlock()
 			}
 		case protocol.TypeUpgrade:
 			var u protocol.Upgrade

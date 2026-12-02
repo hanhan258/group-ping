@@ -85,6 +85,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/info", s.handleInfo)
 	mux.HandleFunc("GET /api/nodes", s.handlePublicNodes)
 	mux.HandleFunc("GET /api/measure", s.handleMeasure)
+	mux.HandleFunc("POST /api/share", s.handleCreateShare)
+	mux.HandleFunc("GET /api/share/{id}", s.handleGetShare)
+	mux.HandleFunc("GET /r/{id}", s.handleRedirectShare)
 	mux.HandleFunc("GET /install.sh", s.handleInstallScript)
 	mux.HandleFunc("GET /download/{file}", s.handleDownload)
 	// agent
@@ -248,7 +251,7 @@ func (s *Server) handleMeasure(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	kind := q.Get("kind")
 	switch kind {
-	case protocol.KindTCPing, protocol.KindHTTP, protocol.KindDNS:
+	case protocol.KindTCPing, protocol.KindHTTP, protocol.KindDNS, protocol.KindTrace:
 	default:
 		kind = protocol.KindPing
 	}
@@ -256,6 +259,7 @@ func (s *Server) handleMeasure(w http.ResponseWriter, r *http.Request) {
 	count, _ := strconv.Atoi(q.Get("count"))
 	port, _ := strconv.Atoi(q.Get("port"))
 	ipv, _ := strconv.Atoi(q.Get("ipv"))
+	continuous := q.Get("continuous") == "1" || q.Get("continuous") == "true"
 
 	ctx := r.Context()
 	rawTarget := q.Get("target")
@@ -305,7 +309,7 @@ func (s *Server) handleMeasure(w http.ResponseWriter, r *http.Request) {
 		needV6 = ipv == 6 || resolved.Is6()
 	}
 
-	task := protocol.Task{Kind: kind, Target: target, Count: count, Port: port, IPVersion: ipv, IntervalMs: 1000}
+	task := protocol.Task{Kind: kind, Target: target, Count: count, Continuous: continuous, Port: port, IPVersion: ipv, IntervalMs: 1000}
 	task.Sanitize()
 
 	if !s.limiter.Allow(s.clientIP(r)) {
@@ -354,7 +358,7 @@ func (s *Server) handleMeasure(w http.ResponseWriter, r *http.Request) {
 	mid := randHex(6)
 	send("start", map[string]any{
 		"id": mid, "target": target, "resolved": resolvedStr, "kind": kind,
-		"count": task.Count, "port": task.Port, "nodes": nodes,
+		"count": task.Count, "continuous": task.Continuous, "port": task.Port, "nodes": nodes,
 	})
 
 	// Non-blocking target IP geo lookup so the map & summary can show target location
@@ -370,7 +374,11 @@ func (s *Server) handleMeasure(w http.ResponseWriter, r *http.Request) {
 		}(resolvedStr)
 	}
 
-	events := make(chan Event, len(nodes)*(task.Count+4))
+	bufSize := len(nodes) * (task.Count + 4)
+	if task.Continuous || task.Kind == protocol.KindTrace {
+		bufSize = len(nodes) * 32
+	}
+	events := make(chan Event, bufSize)
 	taskIDs := make([]string, 0, len(nodes))
 	pending := 0
 	for _, n := range nodes {
@@ -390,12 +398,24 @@ func (s *Server) handleMeasure(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	deadline := time.Duration(task.Count)*time.Duration(task.IntervalMs+task.TimeoutMs)*time.Millisecond + 15*time.Second
+	if task.Continuous {
+		deadline = 30 * time.Minute
+	} else if task.Kind == protocol.KindTrace {
+		deadline = 90 * time.Second
+	}
 	timer := time.NewTimer(deadline)
 	defer timer.Stop()
+	// Keepalive comment every 15s so Cloudflare / Nginx proxies never drop long SSE streams.
+	keepalive := time.NewTicker(15 * time.Second)
+	defer keepalive.Stop()
+
 	for pending > 0 {
 		select {
 		case <-ctx.Done():
 			return
+		case <-keepalive.C:
+			fmt.Fprint(w, ": ping\n\n")
+			flusher.Flush()
 		case <-timer.C:
 			send("end", map[string]any{"id": mid, "timeout": true})
 			return
@@ -409,8 +429,14 @@ func (s *Server) handleMeasure(w http.ResponseWriter, r *http.Request) {
 		case ev := <-events:
 			switch ev.Type {
 			case protocol.TypeResult:
+				if ev.Result.Hop != nil {
+					s.enrichHop(ctx, ev.Result.Hop)
+				}
 				send("result", resultEvent{NodeID: ev.NodeID, Result: *ev.Result})
 			case protocol.TypeDone:
+				for i := range ev.Done.Hops {
+					s.enrichHop(ctx, &ev.Done.Hops[i])
+				}
 				send("done", doneEvent{NodeID: ev.NodeID, Done: *ev.Done})
 				pending--
 			}
@@ -438,6 +464,76 @@ type resultEvent struct {
 type doneEvent struct {
 	NodeID string `json:"node_id"`
 	protocol.Done
+}
+
+func (s *Server) enrichHop(ctx context.Context, h *protocol.Hop) {
+	if h == nil || h.IP == "" || h.Geo != "" {
+		return
+	}
+	addr, err := netip.ParseAddr(h.IP)
+	if err != nil {
+		return
+	}
+	if !netutil.IsPublicIP(addr) {
+		h.Geo = "局域网 / 内网"
+		return
+	}
+	if !s.cfg.Geo {
+		return
+	}
+	gctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	g, err := lookupGeo(gctx, h.IP)
+	if err != nil {
+		return
+	}
+	if f := strings.Fields(g.AS); len(f) > 0 {
+		h.ASN = f[0]
+	}
+	parts := []string{}
+	for _, p := range []string{g.Country, g.City, shortISP(g.ISP, g.Org)} {
+		if p != "" && (len(parts) == 0 || parts[len(parts)-1] != p) {
+			parts = append(parts, p)
+		}
+	}
+	h.Geo = strings.Join(parts, " · ")
+}
+
+func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
+	if !s.limiter.Allow("share:" + s.clientIP(r)) {
+		writeErr(w, 429, "操作过于频繁，请稍后再试")
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxShareBytes+1))
+	if err != nil || len(raw) > maxShareBytes {
+		writeErr(w, 400, "分享数据过大")
+		return
+	}
+	id, err := s.saveShare(raw)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]string{"id": id, "url": s.publicURL(r) + "/r/" + id})
+}
+
+func (s *Server) handleGetShare(w http.ResponseWriter, r *http.Request) {
+	raw, err := s.loadShare(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, 404, "分享记录不存在或已过期")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = w.Write(raw)
+}
+
+func (s *Server) handleRedirectShare(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !validShareID(id) {
+		http.NotFound(w, r)
+		return
+	}
+	http.Redirect(w, r, "/?share="+id, http.StatusFound)
 }
 
 // ---------- agent handlers ----------

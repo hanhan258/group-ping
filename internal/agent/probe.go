@@ -35,6 +35,9 @@ func RunTask(ctx context.Context, t protocol.Task, emit EmitFunc) {
 	case protocol.KindDNS:
 		runDNS(ctx, t, emit)
 		return
+	case protocol.KindTrace:
+		runTrace(ctx, t, emit)
+		return
 	}
 
 	done := protocol.Done{Type: protocol.TypeDone, ID: t.ID}
@@ -65,7 +68,11 @@ func RunTask(ctx context.Context, t protocol.Task, emit EmitFunc) {
 	}
 
 	var rtts []float64
-	for seq := 1; seq <= t.Count; seq++ {
+	maxSeq := t.Count
+	if t.Continuous {
+		maxSeq = 1800
+	}
+	for seq := 1; seq <= maxSeq; seq++ {
 		if ctx.Err() != nil {
 			break
 		}
@@ -89,7 +96,7 @@ func RunTask(ctx context.Context, t protocol.Task, emit EmitFunc) {
 			done.Error = perr.Error()
 			break
 		}
-		if seq < t.Count {
+		if seq < maxSeq {
 			wait := time.Duration(t.IntervalMs)*time.Millisecond - time.Since(start)
 			if wait > 0 {
 				select {
@@ -113,7 +120,11 @@ func runHTTP(ctx context.Context, t protocol.Task, emit EmitFunc) {
 	}
 
 	var rtts []float64
-	for seq := 1; seq <= t.Count; seq++ {
+	maxSeq := t.Count
+	if t.Continuous {
+		maxSeq = 1800
+	}
+	for seq := 1; seq <= maxSeq; seq++ {
 		if ctx.Err() != nil {
 			break
 		}
@@ -133,7 +144,7 @@ func runHTTP(ctx context.Context, t protocol.Task, emit EmitFunc) {
 			done.Detail = res.Detail
 		}
 		emit(res)
-		if seq < t.Count {
+		if seq < maxSeq {
 			wait := time.Duration(t.IntervalMs)*time.Millisecond - time.Since(start)
 			if wait > 0 {
 				select {

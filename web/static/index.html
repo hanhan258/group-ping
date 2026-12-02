@@ -26,6 +26,7 @@
       <button type="button" data-k="tcping">TCP Ping</button>
       <button type="button" data-k="http">HTTP 测速</button>
       <button type="button" data-k="dns">DNS 解析</button>
+      <button type="button" data-k="trace">路由追踪</button>
     </div>
     <form id="form" class="row" autocomplete="off">
       <input id="target" class="big" placeholder="输入 IP 或域名，例如 1.1.1.1 / baidu.com" required />
@@ -41,6 +42,7 @@
         <option value="6">仅 IPv6</option>
       </select>
       <button id="go" type="submit">单次测试</button>
+      <button id="goCont" type="button" class="ghost">持续测试</button>
     </form>
 
     <div class="line-bar">
@@ -61,6 +63,7 @@
   </div>
 
   <p id="msg" class="err"></p>
+  <div class="card" id="shareBanner" style="display:none;padding:10px 16px;font-size:13px"></div>
 
   <!-- Progress Bar -->
   <div class="prog-wrap" id="progWrap" style="display:none">
@@ -79,6 +82,7 @@
           <button type="button" data-v="china" class="active">中国地图</button>
           <button type="button" data-v="world">世界飞线</button>
           <button type="button" data-v="bars">延迟对比</button>
+          <button type="button" data-v="chart">实时曲线</button>
         </div>
         <div class="map-legend">
           <span><i style="background:#22c55e"></i>&lt;50ms</span>
@@ -106,7 +110,10 @@
         <label class="inline" style="font-size:12px"><input type="checkbox" id="onlyErr" /> 仅看超时/异常</label>
         <button type="button" class="ghost sm" id="clearIP" style="display:none"></button>
       </div>
-      <button type="button" class="ghost sm" id="exportCSV">导出 CSV</button>
+      <div class="row" style="gap:8px">
+        <button type="button" class="ghost sm" id="shareBtn">🔗 分享结果</button>
+        <button type="button" class="ghost sm" id="exportCSV">导出 CSV</button>
+      </div>
     </div>
     <div class="table-wrap">
       <table>

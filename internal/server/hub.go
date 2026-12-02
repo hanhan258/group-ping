@@ -31,6 +31,7 @@ type agentConn struct {
 type pendingTask struct {
 	nodeID string
 	ch     chan<- Event
+	cancel context.CancelFunc
 }
 
 // Hub tracks connected agents (plus an optional built-in local node)
@@ -147,8 +148,18 @@ func (h *Hub) Dispatch(ctx context.Context, nodeID string, t protocol.Task, ch c
 	h.mu.Unlock()
 
 	if isLocal {
+		dur := 2 * time.Minute
+		if t.Continuous {
+			dur = 30 * time.Minute
+		}
+		tctx, cancel := context.WithTimeout(ctx, dur)
+		h.mu.Lock()
+		if p, ok := h.pending[t.ID]; ok {
+			p.cancel = cancel
+			h.pending[t.ID] = p
+		}
+		h.mu.Unlock()
 		go func() {
-			tctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
 			agent.RunTask(tctx, t, func(v any) {
 				switch m := v.(type) {
@@ -174,11 +185,31 @@ func (h *Hub) Dispatch(ctx context.Context, nodeID string, t protocol.Task, ch c
 	return nil
 }
 
-// Cancel stops routing events for a task.
+// Cancel stops routing events for a task and tells the node to stop probing.
 func (h *Hub) Cancel(taskID string) {
 	h.mu.Lock()
+	p, ok := h.pending[taskID]
 	delete(h.pending, taskID)
+	var ac *agentConn
+	if ok {
+		ac = h.agents[p.nodeID]
+	}
 	h.mu.Unlock()
+	if !ok {
+		return
+	}
+	if p.cancel != nil {
+		p.cancel()
+	}
+	if ac != nil {
+		go func() {
+			wctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = ac.conn.Write(wctx, websocket.MessageText, protocol.Marshal(protocol.Cancel{
+				Type: protocol.TypeCancel, ID: taskID,
+			}))
+		}()
+	}
 }
 
 func (h *Hub) deliver(taskID string, ev Event, final bool) {

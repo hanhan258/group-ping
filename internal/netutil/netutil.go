@@ -3,8 +3,10 @@ package netutil
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -123,6 +125,60 @@ func NormalizeHTTPTarget(raw string) (string, string, error) {
 	return u.String(), host, nil
 }
 
+var fakeIPPrefixes = mustPrefixes(
+	"198.18.0.0/15",
+	"127.255.0.0/16",
+)
+
+func isFakeIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	for _, p := range fakeIPPrefixes {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+var dohClient = &http.Client{Timeout: 4 * time.Second}
+
+func lookupPublicDNS(ctx context.Context, network, target string) ([]netip.Addr, error) {
+	// Use DoH via direct IP so local TUN UDP/53 Fake-IP hijackers cannot intercept it.
+	qType := "A"
+	if network == "ip6" {
+		qType = "AAAA"
+	}
+	for _, base := range []string{"https://223.5.5.5/resolve", "https://1.1.1.1/dns-query"} {
+		u := base + "?name=" + url.QueryEscape(target) + "&type=" + qType
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set("Accept", "application/dns-json")
+		resp, err := dohClient.Do(req)
+		if err != nil {
+			continue
+		}
+		var out struct {
+			Answer []struct {
+				Data string `json:"data"`
+			} `json:"Answer"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		_ = resp.Body.Close()
+		var addrs []netip.Addr
+		for _, ans := range out.Answer {
+			if a, err := netip.ParseAddr(strings.TrimSpace(ans.Data)); err == nil && IsPublicIP(a) {
+				addrs = append(addrs, a.Unmap())
+			}
+		}
+		if len(addrs) > 0 {
+			return addrs, nil
+		}
+	}
+	return nil, ErrNoAddress
+}
+
 // Resolve resolves target to a single public IP. ipVersion: 0 auto (prefer v4), 4 or 6.
 func Resolve(ctx context.Context, target string, ipVersion int) (netip.Addr, error) {
 	if ip, err := netip.ParseAddr(target); err == nil {
@@ -146,6 +202,19 @@ func Resolve(ctx context.Context, target string, ipVersion int) (netip.Addr, err
 	addrs, err := net.DefaultResolver.LookupNetIP(ctx, network, target)
 	if err != nil || len(addrs) == 0 {
 		return netip.Addr{}, ErrNoAddress
+	}
+	// If local proxy Fake-IP DNS intercepted the domain, fall back to public DNS.
+	allFake := true
+	for _, a := range addrs {
+		if !isFakeIP(a) {
+			allFake = false
+			break
+		}
+	}
+	if allFake {
+		if pub, perr := lookupPublicDNS(ctx, network, target); perr == nil && len(pub) > 0 {
+			addrs = pub
+		}
 	}
 	var v6 netip.Addr
 	for _, a := range addrs {

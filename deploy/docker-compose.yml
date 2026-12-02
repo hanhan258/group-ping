@@ -1,0 +1,63 @@
+# Group Ping 生产一键部署
+#
+# 方案 A（公网 VPS + Caddy 自动 HTTPS）：
+#   cp .env.example .env   # 填好 DOMAIN 和 GP_ADMIN_TOKEN
+#   docker compose --profile caddy up -d
+#
+# 方案 B（任意机器 / 家里 NAS + Cloudflare Tunnel 穿透）：
+#   cp .env.example .env   # 填好 PUBLIC_URL、GP_ADMIN_TOKEN 和 CF_TUNNEL_TOKEN
+#   docker compose --profile cloudflare up -d
+#
+# 方案 C（仅启动服务端，自行反代）：
+#   docker compose up -d
+
+services:
+  group-ping:
+    image: ghcr.io/hanhan258/group-ping:latest
+    container_name: group-ping
+    restart: unless-stopped
+    cap_add:
+      - NET_RAW
+    environment:
+      GP_LISTEN: ":8080"
+      GP_PUBLIC_URL: "${PUBLIC_URL:-https://${DOMAIN:-localhost}}"
+      GP_ADMIN_TOKEN: "${GP_ADMIN_TOKEN:-}"
+      GP_TRUST_PROXY: "true"
+      GP_LOCAL_NODE: "${GP_LOCAL_NODE:-true}"
+      GP_RATE: "${GP_RATE:-15}"
+    volumes:
+      - gp_data:/app/data
+    ports:
+      - "${BIND_PORT:-127.0.0.1:8080}:8080"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: group-ping-caddy
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      - group-ping
+    environment:
+      DOMAIN: "${DOMAIN}"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: group-ping-cloudflared
+    profiles: ["cloudflare"]
+    restart: unless-stopped
+    depends_on:
+      - group-ping
+    command: tunnel --no-autoupdate run --token ${CF_TUNNEL_TOKEN}
+
+volumes:
+  gp_data:
+  caddy_data:
+  caddy_config:

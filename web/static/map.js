@@ -351,10 +351,74 @@ window.PingViz = (() => {
     }).join('')}</div>`;
   }
 
+  const SERIES_COLORS = ['#0a84ff', '#30d158', '#ff9f0a', '#bf5af2', '#64d2ff', '#ff453a', '#ffd60a', '#ec4899', '#14b8a6', '#a3e635'];
+
+  function renderChart(container, items) {
+    if (chartInst) { chartInst.dispose(); chartInst = null; lastContainer = null; }
+    const isLight = document.documentElement.classList.contains('light');
+    const gridCol = isLight ? 'rgba(15,23,42,.09)' : 'rgba(255,255,255,.08)';
+    const lblCol = isLight ? '#475569' : '#94a3b8';
+
+    const series = items.slice(0, 10).map((it, idx) => ({
+      name: it.node.name,
+      color: SERIES_COLORS[idx % SERIES_COLORS.length],
+      pts: (it.seq || []).filter(Boolean),
+    }));
+
+    let maxLen = 2, maxMs = 20;
+    for (const s of series) {
+      if (s.pts.length > maxLen) maxLen = s.pts.length;
+      for (const p of s.pts) {
+        if (!p.timeout && !p.error && p.rtt_ms > maxMs) maxMs = p.rtt_ms;
+      }
+    }
+    maxMs = Math.ceil((maxMs * 1.15) / 10) * 10 || 20;
+
+    const W = 720, H = 240, padL = 44, padR = 14, padT = 12, padB = 22;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const xAt = (i, n) => padL + (n <= 1 ? plotW / 2 : (i / Math.max(1, maxLen - 1)) * plotW);
+    const yAt = (ms) => padT + plotH - (Math.min(maxMs, Math.max(0, ms)) / maxMs) * plotH;
+
+    let grid = '';
+    for (let k = 0; k <= 4; k++) {
+      const val = (maxMs * k) / 4;
+      const y = yAt(val);
+      grid += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${gridCol}" stroke-width="1"/>`;
+      grid += `<text x="${padL - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="${lblCol}" font-size="10">${Math.round(val)}ms</text>`;
+    }
+
+    let paths = '';
+    for (const s of series) {
+      let d = '';
+      let dots = '';
+      s.pts.forEach((p, i) => {
+        const x = xAt(i, s.pts.length);
+        if (p.timeout || p.error) {
+          dots += `<circle cx="${x.toFixed(1)}" cy="${(padT + plotH).toFixed(1)}" r="3" fill="#ff453a"><title>${esc(s.name)} #${p.seq}: 超时/错误</title></circle>`;
+          return;
+        }
+        const y = yAt(p.rtt_ms);
+        const prev = i > 0 ? s.pts[i - 1] : null;
+        const cmd = !prev || prev.timeout || prev.error ? 'M' : 'L';
+        d += `${cmd}${x.toFixed(1)},${y.toFixed(1)} `;
+        dots += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" fill="${s.color}"><title>${esc(s.name)} #${p.seq}: ${fmtMs(p.rtt_ms)} ms</title></circle>`;
+      });
+      if (d) paths += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
+      paths += dots;
+    }
+
+    const legend = series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('');
+    container.innerHTML = `<div class="chart-wrap">
+      <div class="chart-legend">${legend || '<span class="muted">等待探测数据...</span>'}</div>
+      <svg viewBox="0 0 ${W} ${H}" class="chart-svg" preserveAspectRatio="none">${grid}${paths}</svg>
+    </div>`;
+  }
+
   return {
     render(mode, container, items, targetGeo, onReady) {
       if (mode === 'china') renderChina(container, items, targetGeo, onReady);
       else if (mode === 'world') renderWorld(container, items, targetGeo);
+      else if (mode === 'chart') renderChart(container, items);
       else renderBars(container, items);
     },
   };

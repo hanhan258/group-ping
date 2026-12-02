@@ -10,7 +10,7 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/hanhan258/group-ping/internal/version.Version=$VERSION" -o /group-ping-agent ./cmd/agent
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates
+RUN apk add --no-cache ca-certificates iputils-tracepath
 COPY --from=build /group-ping-agent /usr/local/bin/group-ping-agent
 ENV GP_CONFIG=/etc/group-ping/agent.json
 VOLUME /etc/group-ping
